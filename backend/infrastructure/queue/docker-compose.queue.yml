@@ -8,6 +8,8 @@ services:
       - "127.0.0.1:6379:6379"
     volumes:
       - reqforge_redis_data:/data
+    networks:
+      - reqforge-network
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -25,7 +27,7 @@ services:
     environment:
       PYTHONPATH: /app
       REDIS_URL: redis://redis:6379/0
-      OLLAMA_BASE_URL: http://host.docker.internal:11434
+      OLLAMA_BASE_URL: http://ollama:11434
     volumes:
       - ../../secrets:/app/secrets:ro
     command:
@@ -40,6 +42,13 @@ services:
     depends_on:
       redis:
         condition: service_healthy
+    networks:
+      - reqforge-network
 
 volumes:
   reqforge_redis_data:
+
+networks:
+  reqforge-network:
+    name: reqforge-network
+

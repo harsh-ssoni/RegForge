@@ -10,7 +10,12 @@ services:
 
     volumes:
       - reqforge_qdrant_data:/qdrant/storage
+    networks:
+      - reqforge-network
 
 volumes:
   reqforge_qdrant_data:
- 
+
+networks:
+  reqforge-network:
+    name: reqforge-network

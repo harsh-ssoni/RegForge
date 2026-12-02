@@ -62,6 +62,10 @@ def delete_session(db:Session,session_id:str) -> None:
 def get_current_user(db: Session, request: Request) -> User:
     
     session_id = request.cookies.get("regforge_session")
+    if not session_id:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            session_id = auth_header[7:].strip()
 
     if not session_id:
         raise HTTPException(

@@ -1,12 +1,49 @@
+import os
 import time
 import httpx
+import logging
 
 from app.core.config import settings
 from app.services.model_config_service import model_config_service
 
+logger = logging.getLogger(__name__)
+
+_resolved_ollama_base: str | None = None
+
+
+def get_ollama_base_url() -> str:
+    """
+    Resolve the Ollama base URL.
+    - Inside Docker: connects to 'http://ollama:11434' via Docker network.
+    - Outside Docker (local host): automatically falls back to 'http://localhost:11434'
+      if the 'ollama' Docker container hostname cannot be resolved directly from the host.
+    """
+    global _resolved_ollama_base
+    if _resolved_ollama_base:
+        return _resolved_ollama_base
+
+    base = (getattr(settings, "OLLAMA_BASE_URL", None) or os.getenv("OLLAMA_BASE_URL") or "http://ollama:11434").rstrip("/")
+
+    # If pointing to the Docker service name 'ollama', test if it's reachable directly
+    if "ollama:" in base or base.endswith("ollama"):
+        try:
+            with httpx.Client(timeout=0.8) as client:
+                res = client.get(f"{base}/api/version")
+                if res.status_code == 200:
+                    _resolved_ollama_base = base
+                    return base
+        except Exception:
+            fallback = base.replace("://ollama", "://localhost")
+            logger.debug("Ollama Docker hostname not resolved from host; using mapped localhost endpoint: %s", fallback)
+            _resolved_ollama_base = fallback
+            return fallback
+
+    _resolved_ollama_base = base
+    return base
+
 
 class OllamaClient:
-    """Server-side client for local inference with dynamic hyperparameter support."""
+    """Server-side client for Ollama inference with dynamic hyperparameter and Docker support."""
 
     def generate(
         self,
@@ -25,22 +62,45 @@ class OllamaClient:
         effective_top_p = top_p if top_p is not None else active_params.get("top_p", 0.85)
         effective_max_tokens = max_tokens if max_tokens is not None else active_params.get("max_output_tokens", 4096)
 
+        base_url = get_ollama_base_url()
         start_time = time.time()
-        response = httpx.post(
-            f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/generate",
-            json={
-                "model": effective_model,
-                "system": effective_system,
-                "prompt": prompt,
-                "stream": False,
-                "options": {
-                    "temperature": effective_temp,
-                    "top_p": effective_top_p,
-                    "num_predict": effective_max_tokens,
+        try:
+            response = httpx.post(
+                f"{base_url}/api/generate",
+                json={
+                    "model": effective_model,
+                    "system": effective_system,
+                    "prompt": prompt,
+                    "stream": False,
+                    "options": {
+                        "temperature": effective_temp,
+                        "top_p": effective_top_p,
+                        "num_predict": effective_max_tokens,
+                    },
                 },
-            },
-            timeout=settings.OLLAMA_GENERATION_TIMEOUT_SECONDS,
-        )
+                timeout=settings.OLLAMA_GENERATION_TIMEOUT_SECONDS,
+            )
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            if "ollama" in base_url:
+                fallback_url = base_url.replace("://ollama", "://localhost")
+                logger.warning("Failed connecting to %s, falling back to %s: %s", base_url, fallback_url, exc)
+                response = httpx.post(
+                    f"{fallback_url}/api/generate",
+                    json={
+                        "model": effective_model,
+                        "system": effective_system,
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {
+                            "temperature": effective_temp,
+                            "top_p": effective_top_p,
+                            "num_predict": effective_max_tokens,
+                        },
+                    },
+                    timeout=settings.OLLAMA_GENERATION_TIMEOUT_SECONDS,
+                )
+            else:
+                raise
         duration = time.time() - start_time
         response.raise_for_status()
         data = response.json()

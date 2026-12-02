@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from ai_services.ollama.client import get_ollama_base_url
 from app.models.documentation_generation_job import DocumentationGenerationJob
 from app.models.documentation_version import DocumentationVersion
 from app.models.project import Project
@@ -84,7 +85,7 @@ def get_overview_telemetry(
         ai_configured = False
         try:
             with httpx.Client(timeout=2.0) as client:
-                r = client.get(f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/tags")
+                r = client.get(f"{get_ollama_base_url()}/api/tags")
                 if r.status_code == 200:
                     models = r.json().get("models", [])
                     ai_configured = len(models) > 0
@@ -225,7 +226,7 @@ def get_overview_telemetry(
     ai_configured = False
     try:
         with httpx.Client(timeout=2.0) as client:
-            r = client.get(f"{settings.OLLAMA_BASE_URL.rstrip('/')}/api/tags")
+            r = client.get(f"{get_ollama_base_url()}/api/tags")
             if r.status_code == 200:
                 models = r.json().get("models", [])
                 ai_configured = len(models) > 0

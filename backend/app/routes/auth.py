@@ -17,6 +17,10 @@ def logout(
     db: Session = Depends(get_db)
 ):
     session_id = request.cookies.get("regforge_session")
+    if not session_id:
+        auth_header = request.headers.get("Authorization")
+        if auth_header and auth_header.startswith("Bearer "):
+            session_id = auth_header[7:].strip()
 
     if session_id:
         delete_session(db, session_id)

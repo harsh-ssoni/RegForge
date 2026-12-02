@@ -1,0 +1,64 @@
+
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: qwenService
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:11434:11434"
+
+    volumes:
+      - qwenService:/root/.ollama
+
+    environment:
+      OLLAMA_KEEP_ALIVE: "24h"
+      OLLAMA_HOST: "0.0.0.0"
+
+    networks:
+      - reqforge-network
+
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - ollama list >/dev/null 2>&1 || exit 1
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: qwenService-init
+
+    depends_on:
+      ollama:
+        condition: service_healthy
+
+    networks:
+      - reqforge-network
+
+    entrypoint: ["/bin/sh", "-c"]
+
+    command:
+      - |
+        set -e
+        echo "Checking for qwen2.5-coder:7b..."
+
+        if OLLAMA_HOST=http://ollama:11434 ollama list | grep -q 'qwen2.5-coder:7b'; then
+          echo "Model qwen2.5-coder:7b is already downloaded."
+        else
+          echo "Downloading qwen2.5-coder:7b..."
+          OLLAMA_HOST=http://ollama:11434 ollama pull qwen2.5-coder:7b
+          echo "Model download completed successfully."
+        fi
+
+    restart: "no"
+
+volumes:
+  qwenService:
+    name: qwenService
+
+networks:
+  reqforge-network:
+    name: reqforge-network

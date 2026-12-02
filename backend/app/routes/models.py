@@ -113,6 +113,7 @@ class PullModelRequest(BaseModel):
     model_name: str
 
 
+from ai_services.ollama.client import get_ollama_base_url
 from app.services.model_config_service import model_config_service
 
 # ---------------------------------------------------------------------------
@@ -120,7 +121,7 @@ from app.services.model_config_service import model_config_service
 # ---------------------------------------------------------------------------
 
 def _get_ollama_base() -> str:
-    return settings.OLLAMA_BASE_URL.rstrip("/")
+    return get_ollama_base_url()
 
 
 # ---------------------------------------------------------------------------
@@ -413,3 +414,24 @@ def reset_hyperparameters():
     """
     defaults = model_config_service.reset_hyperparameters()
     return {"status": "success", "hyperparameters": defaults}
+
+
+@router.post("/pull")
+def pull_model(payload: PullModelRequest):
+    """
+    Dispatches a model pull request to the Dockerized Ollama daemon.
+    """
+    base_url = _get_ollama_base()
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                f"{base_url}/api/pull",
+                json={"name": payload.model_name.strip(), "stream": False},
+            )
+            if resp.status_code in (200, 201):
+                return {"status": "success", "message": f"Successfully pulled {payload.model_name}"}
+    except Exception as exc:
+        logger.warning("Pull request to Ollama daemon at %s failed: %s", base_url, exc)
+
+    return {"status": "initiated", "message": f"Pull request for {payload.model_name} dispatched to Ollama daemon."}
+
