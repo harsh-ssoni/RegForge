@@ -14,6 +14,11 @@ interface GitHubActionDialogProps {
 
 const WORKFLOW_YAML_CONTENT = `name: RegForge Documentation CI/CD
 
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   REGFORGE_API_URL       public HTTPS address of your RegForge API, e.g. your
+#                          ngrok URL. GitHub's runners cannot reach localhost.
+#   REGFORGE_PROJECT_TOKEN project token from RegForge (Project -> Actions).
+
 on:
   push:
     branches: [main, master]
@@ -22,13 +27,12 @@ on:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
   # -------------------------------------------------------------------------
-  # Job 1: PR Documentation & Architecture Check
-  # Evaluates code changes in incoming PRs and posts a review bot summary
+  # Job 1: on pull requests, report whether the docs need updating
   # -------------------------------------------------------------------------
   check-pr-docs:
     name: Check Documentation Status (PR)
@@ -51,11 +55,11 @@ jobs:
       - name: Query RegForge Documentation Check API
         id: regforge_check
         env:
-          REGFORGE_URL: \${{ secrets.REGFORGE_API_URL || 'http://127.0.0.1:8001' }}
+          REGFORGE_URL: \${{ secrets.REGFORGE_API_URL }}
           REGFORGE_TOKEN: \${{ secrets.REGFORGE_PROJECT_TOKEN }}
         run: |
-          if [ -z "$REGFORGE_TOKEN" ]; then
-            echo "::warning::REGFORGE_PROJECT_TOKEN secret not configured in repository."
+          if [ -z "$REGFORGE_URL" ] || [ -z "$REGFORGE_TOKEN" ]; then
+            echo "::notice::REGFORGE_API_URL / REGFORGE_PROJECT_TOKEN secrets not set; skipping RegForge check."
             exit 0
           fi
 
@@ -67,16 +71,20 @@ jobs:
             --argjson files '\${{ steps.diff.outputs.files }}' \\
             '{commit_sha: $sha, pr_number: $pr, base_ref: $base, head_ref: $head, changed_files: $files}')
 
-          RESPONSE=$(curl -s -X POST "\${REGFORGE_URL}/api/actions/documentation/check" \\
+          HTTP=$(curl -sS -o response.json -w '%{http_code}' \\
+            --retry 3 --retry-delay 5 --retry-all-errors --max-time 120 \\
+            -X POST "\${REGFORGE_URL%/}/api/actions/documentation/check" \\
             -H "Authorization: Bearer \${REGFORGE_TOKEN}" \\
             -H "Content-Type: application/json" \\
-            -d "\${PAYLOAD}")
-
-          SUMMARY=$(echo "\${RESPONSE}" | jq -r '.summary_markdown // empty')
+            -d "\${PAYLOAD}") || { echo "::error::Could not reach RegForge at \${REGFORGE_URL} (is the backend/tunnel running?)"; exit 1; }
+          if [ "$HTTP" -ge 400 ]; then
+            echo "::error::RegForge answered HTTP $HTTP: $(jq -r '.detail // .' response.json)"
+            exit 1
+          fi
 
           {
             echo "summary<<EOF"
-            echo "\${SUMMARY}"
+            jq -r '.summary_markdown // empty' response.json
             echo "EOF"
           } >> $GITHUB_OUTPUT
 
@@ -121,47 +129,62 @@ jobs:
           SUMMARY_TEXT: \${{ steps.regforge_check.outputs.summary }}
 
   # -------------------------------------------------------------------------
-  # Job 2: Auto-Sync Documentation on Merge / Push to Main
-  # Automatically triggers AI synthesis for the new commit
+  # Job 2: on push to main, ask RegForge to regenerate the documentation.
+  # Skipped for RegForge's own documentation commits, which would otherwise
+  # trigger a new generation (and commit) every time: an endless loop.
   # -------------------------------------------------------------------------
   sync-main-docs:
     name: Auto-Sync Documentation (Main)
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' &&
+      !contains(github.event.head_commit.message, 'via RegForge')
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
       - name: Trigger RegForge AI Documentation Sync
         env:
-          REGFORGE_URL: \${{ secrets.REGFORGE_API_URL || 'http://127.0.0.1:8001' }}
+          REGFORGE_URL: \${{ secrets.REGFORGE_API_URL }}
           REGFORGE_TOKEN: \${{ secrets.REGFORGE_PROJECT_TOKEN }}
           COMMIT_SHA: \${{ github.sha }}
           REF_NAME: \${{ github.ref_name }}
+          COMMIT_MESSAGE: \${{ github.event.head_commit.message }}
         run: |
-          if [ -z "$REGFORGE_TOKEN" ]; then
-            echo "::notice::REGFORGE_PROJECT_TOKEN not set. Skipping automated sync."
+          if [ -z "$REGFORGE_URL" ] || [ -z "$REGFORGE_TOKEN" ]; then
+            echo "::notice::REGFORGE_API_URL / REGFORGE_PROJECT_TOKEN secrets not set; skipping automated sync."
             exit 0
           fi
 
-          echo "Triggering automated RegForge documentation sync for commit \${COMMIT_SHA}..."
-          RESPONSE=$(curl -s -X POST "\${REGFORGE_URL}/api/actions/documentation/sync" \\
+          echo "Requesting RegForge documentation sync for \${COMMIT_SHA}..."
+          PAYLOAD=$(jq -n --arg sha "$COMMIT_SHA" --arg branch "$REF_NAME" --arg msg "$COMMIT_MESSAGE" \\
+            '{commit_sha: $sha, branch: $branch, commit_message: $msg}')
+
+          # Analysing a new commit happens inside this request, so allow time.
+          HTTP=$(curl -sS -o response.json -w '%{http_code}' \\
+            --retry 3 --retry-delay 10 --retry-all-errors --max-time 600 \\
+            -X POST "\${REGFORGE_URL%/}/api/actions/documentation/sync" \\
             -H "Authorization: Bearer \${REGFORGE_TOKEN}" \\
             -H "Content-Type: application/json" \\
-            -d "{\\"commit_sha\\": \\"\${COMMIT_SHA}\\", \\"branch\\": \\"\${REF_NAME}\\"}")
+            -d "$PAYLOAD") || { echo "::error::Could not reach RegForge at \${REGFORGE_URL} (is the backend/tunnel running?)"; exit 1; }
 
-          echo "Sync Result: \${RESPONSE}"
-          JOB_ID=$(echo "\${RESPONSE}" | jq -r '.job_id // empty')
-          VERSION_NUM=$(echo "\${RESPONSE}" | jq -r '.version_number // empty')
-
-          if [ -n "$JOB_ID" ]; then
-            echo "### ✅ RegForge Documentation Generation Queued" >> $GITHUB_STEP_SUMMARY
-            echo "- **Version:** \\\`v\${VERSION_NUM}\\\`" >> $GITHUB_STEP_SUMMARY
-            echo "- **Job ID:** \\\`\${JOB_ID}\\\`" >> $GITHUB_STEP_SUMMARY
-            echo "- **Commit:** \\\`\${COMMIT_SHA}\\\`" >> $GITHUB_STEP_SUMMARY
-            echo "Documentation synthesis is running in Celery worker." >> $GITHUB_STEP_SUMMARY
+          echo "RegForge answered HTTP $HTTP: $(cat response.json)"
+          if [ "$HTTP" -ge 400 ]; then
+            echo "::error::$(jq -r '.detail // .' response.json)"
+            exit 1
           fi
+
+          STATUS=$(jq -r '.status' response.json)
+          {
+            if [ "$STATUS" = "skipped" ]; then
+              echo "### RegForge: no regeneration needed"
+              echo "$(jq -r '.message' response.json)"
+            else
+              echo "### RegForge documentation generation queued"
+              echo "- **Version:** \\\`v$(jq -r '.version_number' response.json)\\\`"
+              echo "- **Job:** \\\`$(jq -r '.job_id' response.json)\\\`"
+              echo "- **Commit:** \\\`\${COMMIT_SHA}\\\`"
+              echo "You'll get a RegForge notification when it's ready to review."
+            fi
+          } >> $GITHUB_STEP_SUMMARY
 `;
 
 export function GitHubActionDialog({
@@ -175,6 +198,8 @@ export function GitHubActionDialog({
   const [token, setToken] = useState<string | null>(null);
   const [loadingToken, setLoadingToken] = useState(false);
   const [copiedToken, setCopiedToken] = useState(false);
+  const [apiUrl, setApiUrl] = useState<string | null>(null);
+  const [copiedApiUrl, setCopiedApiUrl] = useState(false);
   const [copiedYaml, setCopiedYaml] = useState(false);
   const [revealed, setRevealed] = useState(false);
 
@@ -188,6 +213,7 @@ export function GitHubActionDialog({
       .then((res) => {
         if (mounted) {
           setToken(res.token);
+          setApiUrl(res.api_url ?? null);
         }
       })
       .catch((err) => {
@@ -203,6 +229,17 @@ export function GitHubActionDialog({
   }, [isOpen, projectId]);
 
   if (!isOpen) return null;
+
+  async function handleCopyApiUrl() {
+    if (!apiUrl) return;
+    try {
+      await navigator.clipboard.writeText(apiUrl);
+      setCopiedApiUrl(true);
+      setTimeout(() => setCopiedApiUrl(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy API URL:", err);
+    }
+  }
 
   async function handleCopyToken() {
     if (!token) return;
@@ -377,11 +414,54 @@ export function GitHubActionDialog({
                 </p>
               </div>
 
-              {/* Step 2: Add Workflow */}
+              {/* Step 2: Public API address */}
               <div className="space-y-2">
                 <label className="text-xs font-semibold text-[#191725] flex items-center gap-2">
                   <span className="flex h-5 w-5 items-center justify-center rounded-full bg-violet-600 text-white text-[10px] font-bold">
                     2
+                  </span>
+                  RegForge API Address (<code className="font-mono text-violet-700">REGFORGE_API_URL</code>)
+                </label>
+                {apiUrl ? (
+                  <div className="flex items-center gap-2">
+                    <div className="flex-1 rounded-xl border border-[#EAE8F0] bg-[#FAF9FC] px-3.5 py-2.5 font-mono text-xs text-[#191725] break-all">
+                      {apiUrl}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyApiUrl}
+                      className="flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-violet-700"
+                    >
+                      {copiedApiUrl ? (
+                        <>
+                          <Check className="h-3.5 w-3.5" />
+                          Copied!
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          Copy URL
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800">
+                    {loadingToken
+                      ? "Loading..."
+                      : "No public address configured. Set PUBLIC_BASE_URL in backend/.env to your public HTTPS address (e.g. your ngrok URL) and restart the backend. GitHub cannot reach localhost."}
+                  </div>
+                )}
+                <p className="text-[11px] text-[#6F6B7D]">
+                  Add a second repository secret named <code className="bg-[#FAF9FC] px-1 py-0.5 rounded font-mono text-violet-700">REGFORGE_API_URL</code> with this address. Without it the workflow skips the sync.
+                </p>
+              </div>
+
+              {/* Step 3: Add Workflow */}
+              <div className="space-y-2">
+                <label className="text-xs font-semibold text-[#191725] flex items-center gap-2">
+                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-violet-600 text-white text-[10px] font-bold">
+                    3
                   </span>
                   Add Workflow File to Repository
                 </label>

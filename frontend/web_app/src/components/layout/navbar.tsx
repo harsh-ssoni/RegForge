@@ -9,30 +9,18 @@ import { brand, mainNavigation } from "@/config/navigation";
 import { cn } from "@/lib/utils";
 
 function BrandMark({ className }: { className?: string }) {
+  // The RegForge logo (public/logo.svg, source: logo-transparent.svg).
   return (
+    // White tile keeps the navy logo legible on the dark landing header.
     <span
+      aria-hidden="true"
       className={cn(
-        "relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-lg",
-        "bg-gradient-to-br from-cyan-300/30 via-violet-500/40 to-indigo-700/50",
-        "ring-1 ring-white/20",
+        "flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-white/40",
         className,
       )}
-      aria-hidden="true"
     >
-      <svg viewBox="0 0 32 32" className="h-5 w-5 text-white" fill="none">
-        <path
-          d="M8 22V10l8-4 8 4v12l-8 4-8-4Z"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          opacity="0.9"
-        />
-        <path
-          d="M16 6v20M8 10l8 4 8-4M8 22l8-4 8 4"
-          stroke="currentColor"
-          strokeWidth="1.2"
-          opacity="0.7"
-        />
-      </svg>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/logo.svg" alt="" className="h-7 w-7 object-contain" />
     </span>
   );
 }

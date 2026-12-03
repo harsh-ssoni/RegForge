@@ -10,6 +10,7 @@ import 'package:mobile_app/features/dashboard/presentation/widgets/recent_activi
 import 'package:mobile_app/features/dashboard/providers/dashboard_provider.dart';
 import 'package:mobile_app/shared/widgets/error_view.dart';
 import 'package:mobile_app/shared/widgets/loading_indicator.dart';
+import 'package:mobile_app/shared/widgets/regforge_logo.dart';
 
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
@@ -29,15 +30,7 @@ class DashboardScreen extends ConsumerWidget {
       appBar: AppBar(
         title: Row(
           children: [
-            Container(
-              width: 28,
-              height: 28,
-              decoration: BoxDecoration(
-                color: AppColors.primaryPurple,
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: const Icon(Icons.auto_awesome, color: Colors.white, size: 16),
-            ),
+            const RegForgeLogo(size: 30),
             const SizedBox(width: 10),
             const Text('RegForge', style: AppTypography.h3),
           ],

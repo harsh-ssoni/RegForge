@@ -72,6 +72,8 @@ export interface ProjectDocumentationStatus {
 }
 
 export interface ProjectActionTokenResponse {
+  /** Public API address for the REGFORGE_API_URL secret (null if not configured). */
+  api_url?: string | null;
   project_id: number;
   token: string;
   token_prefix: string;

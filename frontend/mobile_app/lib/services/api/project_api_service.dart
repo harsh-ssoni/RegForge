@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+import 'package:mobile_app/config/app_constants.dart';
 import 'package:mobile_app/core/network/api_endpoints.dart';
 import 'package:mobile_app/core/network/dio_client.dart';
 import 'package:mobile_app/models/documentation/documentation_status_model.dart';
@@ -42,7 +44,11 @@ class ProjectApiService {
   }
 
   Future<Map<String, dynamic>> triggerAnalysis(int projectId) async {
-    final response = await _dioClient.post(ApiEndpoints.projectAnalyze(projectId));
+    // Analysis runs synchronously server-side; allow it time to finish.
+    final response = await _dioClient.post(
+      ApiEndpoints.projectAnalyze(projectId),
+      options: Options(receiveTimeout: AppConstants.analysisTimeout),
+    );
     return response.data as Map<String, dynamic>;
   }
 

@@ -37,3 +37,10 @@ transformers>=4.51.0
 
 # Background documentation generation
 celery[redis]>=5.4
+
+# Mobile push notifications (Firebase Cloud Messaging)
+firebase-admin>=6.5
+
+# Observability (Prometheus text metrics; scraped or summarised in-app)
+prometheus-client>=0.20
+redis>=5.0

@@ -1,0 +1,5 @@
+{
+  "API_BASE_URL": "https://api.your-regforge-domain.example",
+  "WEB_APP_URL": "https://your-regforge-domain.example",
+  "ENVIRONMENT": "production"
+}

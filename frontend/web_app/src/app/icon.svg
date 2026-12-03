@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="60 50 430 450" width="430" height="450">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E6EDF9"/>
+    </linearGradient>
+    <linearGradient id="folderBack" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A4F94"/>
+      <stop offset="1" stop-color="#1A3466"/>
+    </linearGradient>
+    <linearGradient id="folderFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1F4180"/>
+      <stop offset="1" stop-color="#0F2147"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3DA5FF"/>
+      <stop offset="1" stop-color="#1262D6"/>
+    </linearGradient>
+    <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FF8A4C"/>
+      <stop offset="1" stop-color="#F26A2E"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#0F2147" flood-opacity="0.25"/>
+    </filter>
+    <filter id="soft" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#0F2147" flood-opacity="0.22"/>
+    </filter>
+  </defs>
+
+  <!-- App tile -->
+
+  <g filter="url(#shadow)">
+    <!-- Folder back with tab -->
+    <path d="M96 188 a26 26 0 0 1 26 -26 h72 a22 22 0 0 1 16 7 l18 19 h138 a26 26 0 0 1 26 26 v176 a26 26 0 0 1 -26 26 h-244 a26 26 0 0 1 -26 -26 z" fill="url(#folderBack)"/>
+
+    <!-- Back paper -->
+    <g transform="rotate(-6 200 220)">
+      <rect x="132" y="108" width="162" height="200" rx="14" fill="#F3F6FC" stroke="#1A3466" stroke-width="8"/>
+      <g stroke="#F26A2E" stroke-width="9" stroke-linecap="round">
+        <line x1="154" y1="144" x2="240" y2="144"/>
+        <line x1="154" y1="172" x2="270" y2="172"/>
+        <line x1="154" y1="200" x2="270" y2="200"/>
+      </g>
+    </g>
+
+    <!-- Front paper -->
+    <g transform="rotate(4 290 210)">
+      <rect x="196" y="86" width="186" height="232" rx="14" fill="#FFFFFF" stroke="#1A3466" stroke-width="8"/>
+      <g stroke="#F26A2E" stroke-width="10" stroke-linecap="round">
+        <line x1="222" y1="124" x2="296" y2="124"/>
+        <line x1="222" y1="156" x2="356" y2="156"/>
+        <line x1="222" y1="188" x2="356" y2="188"/>
+        <line x1="222" y1="220" x2="356" y2="220"/>
+        <line x1="222" y1="252" x2="318" y2="252"/>
+      </g>
+    </g>
+
+    <!-- Folder front -->
+    <path d="M96 296 a26 26 0 0 1 26 -26 h268 a26 26 0 0 1 26 26 v80 a26 26 0 0 1 -26 26 h-268 a26 26 0 0 1 -26 -26 z" fill="url(#folderFront)"/>
+    <path d="M122 270 h268 a26 26 0 0 1 26 26 v6 a26 26 0 0 0 -26 -20 h-268 a26 26 0 0 0 -26 20 v-6 a26 26 0 0 1 26 -26 z" fill="#FFFFFF" opacity="0.14"/>
+  </g>
+
+  <!-- Check badge -->
+  <g filter="url(#soft)">
+    <circle cx="384" cy="386" r="74" fill="#FFFFFF"/>
+    <circle cx="384" cy="386" r="58" fill="url(#badge)"/>
+    <path d="M356 388 l20 21 l38 -44" fill="none" stroke="#FFFFFF" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

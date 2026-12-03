@@ -1,0 +1,57 @@
+# RegForge backend image (FastAPI API + Celery worker share this image).
+# Build with Podman:  podman build -t localhost/regforge-backend:1.3.0 -f Containerfile .
+FROM docker.io/library/python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app \
+    # Embedding model cache lives on a named volume (see compose.yaml) so the
+    # ~1.2 GB Qwen3 embedding model is downloaded once, not on every start.
+    HF_HOME=/app/.cache/huggingface
+
+WORKDIR /app
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends build-essential curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# CPU-only PyTorch first: sentence-transformers would otherwise pull the
+# multi-GB CUDA build, which is useless inside a Podman machine without GPU.
+RUN pip install --upgrade pip \
+    && pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+COPY requirements.txt .
+RUN pip install -r requirements.txt
+
+# Tree-sitter grammars, baked in. Otherwise the language pack downloads them
+# at runtime into the user's home cache: every container recreate lost them,
+# and on a slow network each download timed out (minutes per analysis, with
+# the files of that language silently left unparsed). Readable by all users
+# (the test-runner worker runs as root, the others as regforge).
+ENV TSLP_CACHE_DIR=/opt/tree-sitter
+RUN for attempt in 1 2 3 4 5; do \
+        python -c "import os; from tree_sitter_language_pack import PackConfig, configure, download; configure(PackConfig(cache_dir=os.environ['TSLP_CACHE_DIR'])); download(['python','javascript','typescript','tsx','java'])" && break; \
+        echo "Grammar download attempt $attempt failed; retrying"; sleep 10; \
+    done \
+    && python -c "import os; from tree_sitter_language_pack import PackConfig, configure, get_parser; configure(PackConfig(cache_dir=os.environ['TSLP_CACHE_DIR'])); [get_parser(l) for l in ('python','javascript','typescript','tsx','java')]; print('Tree-sitter grammars ready')" \
+    && chmod -R a+rX /opt/tree-sitter
+
+COPY app ./app
+COPY ai_services ./ai_services
+COPY alembic ./alembic
+COPY alembic.ini .
+
+# Run as an unprivileged user. Under rootless Podman this maps to the host
+# user; under rootful it still keeps the process off UID 0.
+RUN useradd --create-home --uid 10001 regforge \
+    && mkdir -p /app/.cache/huggingface /app/secrets \
+    && chown -R regforge:regforge /app
+USER regforge
+
+EXPOSE 8001
+
+HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8001/health/ready || exit 1
+
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8001", "--proxy-headers"]

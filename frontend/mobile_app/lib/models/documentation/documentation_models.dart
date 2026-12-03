@@ -12,6 +12,10 @@ class DocumentationVersionModel {
   final DateTime createdAt;
   final DateTime updatedAt;
 
+  /// Current worker step while generating: snapshot | indexing | retrieval |
+  /// writing (null when unknown).
+  final String? stage;
+
   const DocumentationVersionModel({
     required this.id,
     required this.documentationId,
@@ -25,6 +29,7 @@ class DocumentationVersionModel {
     this.failureReason,
     required this.createdAt,
     required this.updatedAt,
+    this.stage,
   });
 
   bool get isQueued => status.toLowerCase() == 'queued';
@@ -52,6 +57,9 @@ class DocumentationVersionModel {
       failureReason: json['failure_reason'] as String?,
       createdAt: parseDate(json['created_at']),
       updatedAt: parseDate(json['updated_at']),
+      stage: (json['generation_metadata'] is Map)
+          ? (json['generation_metadata'] as Map)['stage']?.toString()
+          : null,
     );
   }
 

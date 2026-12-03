@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Notification sounds/icons are referenced by name from Dart and from FCM
+     payloads, not from code R references, so the release resource shrinker
+     would otherwise delete them. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/regforge_ready,@raw/regforge_failed,@drawable/ic_stat_regforge,@drawable/notif_status_ready,@drawable/notif_status_failed" />

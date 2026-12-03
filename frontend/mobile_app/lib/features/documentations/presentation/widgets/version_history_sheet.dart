@@ -12,11 +12,17 @@ class VersionHistorySheet extends StatelessWidget {
   final int currentVersionId;
   final int documentationId;
 
+  /// When given, the newest version and any version still being generated
+  /// open in the live workspace (progress, commit, edit, regenerate) instead
+  /// of the read-only snapshot view.
+  final int? projectId;
+
   const VersionHistorySheet({
     super.key,
     required this.versions,
     required this.currentVersionId,
     required this.documentationId,
+    this.projectId,
   });
 
   @override
@@ -118,9 +124,15 @@ class VersionHistorySheet extends StatelessWidget {
                     ],
                   ),
                   onTap: () {
+                    final router = GoRouter.of(context);
                     Navigator.of(context).pop();
-                    if (!isCurrent) {
-                      context.push('/documentations/$documentationId/history/${v.id}');
+                    if (isCurrent) return;
+                    final isNewest = versions.every((o) => o.versionNumber <= v.versionNumber);
+                    if (projectId != null && (v.isInProgress || isNewest)) {
+                      // Replace the current workspace so Back returns to the catalog.
+                      router.pushReplacement('/documentations/project/$projectId/version/${v.id}');
+                    } else {
+                      router.push('/documentations/$documentationId/history/${v.id}');
                     }
                   },
                 );

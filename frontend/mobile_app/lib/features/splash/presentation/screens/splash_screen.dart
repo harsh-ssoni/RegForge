@@ -5,6 +5,8 @@ import 'package:mobile_app/config/app_constants.dart';
 import 'package:mobile_app/core/theme/app_colors.dart';
 import 'package:mobile_app/core/theme/app_typography.dart';
 import 'package:mobile_app/features/authentication/providers/auth_provider.dart';
+import 'package:mobile_app/services/notifications/deep_link.dart';
+import 'package:mobile_app/shared/widgets/regforge_logo.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -33,8 +35,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
 
     final authState = ref.read(authProvider);
     if (authState is Authenticated) {
-      context.go('/dashboard');
+      // A notification tap that launched the app opens its document directly.
+      final pending = ref.read(pendingDeepLinkProvider.notifier).take();
+      context.go(pending ?? '/dashboard');
     } else {
+      // Keep any pending deep link: it opens right after sign-in.
       context.go('/login');
     }
   }
@@ -47,26 +52,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Container(
-              width: 76,
-              height: 76,
-              decoration: BoxDecoration(
-                color: AppColors.primaryPurple,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x337547E8),
-                    blurRadius: 24,
-                    offset: Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: const Icon(
-                Icons.auto_awesome,
-                color: Colors.white,
-                size: 42,
-              ),
-            ),
+            const RegForgeLogo(size: 104),
             const SizedBox(height: 24),
             const Text(
               AppConstants.appName,

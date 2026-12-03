@@ -1,5 +1,10 @@
 name: RegForge Documentation CI/CD
 
+# Repository secrets (Settings -> Secrets and variables -> Actions):
+#   REGFORGE_API_URL       public HTTPS address of your RegForge API, e.g. your
+#                          ngrok URL. GitHub's runners cannot reach localhost.
+#   REGFORGE_PROJECT_TOKEN project token from RegForge (Project -> Actions).
+
 on:
   push:
     branches: [main, master]
@@ -8,13 +13,12 @@ on:
     types: [opened, synchronize, reopened]
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
 
 jobs:
   # -------------------------------------------------------------------------
-  # Job 1: PR Documentation & Architecture Check
-  # Evaluates code changes in incoming PRs and posts a review bot summary
+  # Job 1: on pull requests, report whether the docs need updating
   # -------------------------------------------------------------------------
   check-pr-docs:
     name: Check Documentation Status (PR)
@@ -30,7 +34,6 @@ jobs:
       - name: Inspect Changed Code Files
         id: diff
         run: |
-          # Compare PR branch against target base
           git fetch origin ${{ github.base_ref }} --depth=1
           CHANGED_FILES_JSON=$(git diff --name-only origin/${{ github.base_ref }}...HEAD | jq -R -s -c 'split("\n")[:-1]')
           echo "files=${CHANGED_FILES_JSON}" >> $GITHUB_OUTPUT
@@ -38,12 +41,11 @@ jobs:
       - name: Query RegForge Documentation Check API
         id: regforge_check
         env:
-          REGFORGE_URL: ${{ secrets.REGFORGE_API_URL || 'http://127.0.0.1:8001' }}
+          REGFORGE_URL: ${{ secrets.REGFORGE_API_URL }}
           REGFORGE_TOKEN: ${{ secrets.REGFORGE_PROJECT_TOKEN }}
         run: |
-          if [ -z "$REGFORGE_TOKEN" ]; then
-            echo "::warning::REGFORGE_PROJECT_TOKEN secret not configured in repository. Using step summary."
-            echo "status=skipped" >> $GITHUB_OUTPUT
+          if [ -z "$REGFORGE_URL" ] || [ -z "$REGFORGE_TOKEN" ]; then
+            echo "::notice::REGFORGE_API_URL / REGFORGE_PROJECT_TOKEN secrets not set; skipping RegForge check."
             exit 0
           fi
 
@@ -55,23 +57,22 @@ jobs:
             --argjson files '${{ steps.diff.outputs.files }}' \
             '{commit_sha: $sha, pr_number: $pr, base_ref: $base, head_ref: $head, changed_files: $files}')
 
-          RESPONSE=$(curl -s -X POST "${REGFORGE_URL}/api/actions/documentation/check" \
+          HTTP=$(curl -sS -o response.json -w '%{http_code}' \
+            --retry 3 --retry-delay 5 --retry-all-errors --max-time 120 \
+            -X POST "${REGFORGE_URL%/}/api/actions/documentation/check" \
             -H "Authorization: Bearer ${REGFORGE_TOKEN}" \
             -H "Content-Type: application/json" \
-            -d "${PAYLOAD}")
+            -d "${PAYLOAD}") || { echo "::error::Could not reach RegForge at ${REGFORGE_URL} (is the backend/tunnel running?)"; exit 1; }
+          if [ "$HTTP" -ge 400 ]; then
+            echo "::error::RegForge answered HTTP $HTTP: $(jq -r '.detail // .' response.json)"
+            exit 1
+          fi
 
-          echo "Response: ${RESPONSE}"
-          SUMMARY=$(echo "${RESPONSE}" | jq -r '.summary_markdown // empty')
-          IS_STALE=$(echo "${RESPONSE}" | jq -r '.is_stale // false')
-
-          # Save to multiline environment file for summary
           {
             echo "summary<<EOF"
-            echo "${SUMMARY}"
+            jq -r '.summary_markdown // empty' response.json
             echo "EOF"
           } >> $GITHUB_OUTPUT
-
-          echo "is_stale=${IS_STALE}" >> $GITHUB_OUTPUT
 
       - name: Publish GitHub Step Summary
         if: steps.regforge_check.outputs.summary != ''
@@ -85,7 +86,6 @@ jobs:
           script: |
             const summary = process.env.SUMMARY_TEXT;
             if (!summary) return;
-
             const marker = '<!-- regforge-doc-check-comment -->';
             const body = `${marker}\n${summary}`;
 
@@ -115,44 +115,59 @@ jobs:
           SUMMARY_TEXT: ${{ steps.regforge_check.outputs.summary }}
 
   # -------------------------------------------------------------------------
-  # Job 2: Auto-Sync Documentation on Merge / Push to Main
-  # Automatically triggers AI synthesis for the new commit
+  # Job 2: on push to main, ask RegForge to regenerate the documentation.
+  # Skipped for RegForge's own documentation commits, which would otherwise
+  # trigger a new generation (and commit) every time: an endless loop.
   # -------------------------------------------------------------------------
   sync-main-docs:
     name: Auto-Sync Documentation (Main)
-    if: github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' &&
+      !contains(github.event.head_commit.message, 'via RegForge')
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout Repository
-        uses: actions/checkout@v4
-
       - name: Trigger RegForge AI Documentation Sync
         env:
-          REGFORGE_URL: ${{ secrets.REGFORGE_API_URL || 'http://127.0.0.1:8001' }}
+          REGFORGE_URL: ${{ secrets.REGFORGE_API_URL }}
           REGFORGE_TOKEN: ${{ secrets.REGFORGE_PROJECT_TOKEN }}
           COMMIT_SHA: ${{ github.sha }}
           REF_NAME: ${{ github.ref_name }}
+          COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          if [ -z "$REGFORGE_TOKEN" ]; then
-            echo "::notice::REGFORGE_PROJECT_TOKEN not set. RegForge GitHub App Webhook will handle background stale tracking."
+          if [ -z "$REGFORGE_URL" ] || [ -z "$REGFORGE_TOKEN" ]; then
+            echo "::notice::REGFORGE_API_URL / REGFORGE_PROJECT_TOKEN secrets not set; skipping automated sync."
             exit 0
           fi
 
-          echo "Triggering automated RegForge documentation sync for commit ${COMMIT_SHA}..."
-          RESPONSE=$(curl -s -X POST "${REGFORGE_URL}/api/actions/documentation/sync" \
+          echo "Requesting RegForge documentation sync for ${COMMIT_SHA}..."
+          PAYLOAD=$(jq -n --arg sha "$COMMIT_SHA" --arg branch "$REF_NAME" --arg msg "$COMMIT_MESSAGE" \
+            '{commit_sha: $sha, branch: $branch, commit_message: $msg}')
+
+          # Analysing a new commit happens inside this request, so allow time.
+          HTTP=$(curl -sS -o response.json -w '%{http_code}' \
+            --retry 3 --retry-delay 10 --retry-all-errors --max-time 600 \
+            -X POST "${REGFORGE_URL%/}/api/actions/documentation/sync" \
             -H "Authorization: Bearer ${REGFORGE_TOKEN}" \
             -H "Content-Type: application/json" \
-            -d "{\"commit_sha\": \"${COMMIT_SHA}\", \"branch\": \"${REF_NAME}\"}")
+            -d "$PAYLOAD") || { echo "::error::Could not reach RegForge at ${REGFORGE_URL} (is the backend/tunnel running?)"; exit 1; }
 
-          echo "Sync Result: ${RESPONSE}"
-          JOB_ID=$(echo "${RESPONSE}" | jq -r '.job_id // empty')
-          VERSION_NUM=$(echo "${RESPONSE}" | jq -r '.version_number // empty')
-
-          if [ -n "$JOB_ID" ]; then
-            echo "### ✅ RegForge Documentation Generation Queued" >> $GITHUB_STEP_SUMMARY
-            echo "- **Version:** \`v${VERSION_NUM}\`" >> $GITHUB_STEP_SUMMARY
-            echo "- **Job ID:** \`${JOB_ID}\`" >> $GITHUB_STEP_SUMMARY
-            echo "- **Commit:** \`${COMMIT_SHA}\`" >> $GITHUB_STEP_SUMMARY
-            echo "Documentation synthesis is running in Celery worker." >> $GITHUB_STEP_SUMMARY
+          echo "RegForge answered HTTP $HTTP: $(cat response.json)"
+          if [ "$HTTP" -ge 400 ]; then
+            echo "::error::$(jq -r '.detail // .' response.json)"
+            exit 1
           fi
+
+          STATUS=$(jq -r '.status' response.json)
+          {
+            if [ "$STATUS" = "skipped" ]; then
+              echo "### RegForge: no regeneration needed"
+              echo "$(jq -r '.message' response.json)"
+            else
+              echo "### RegForge documentation generation queued"
+              echo "- **Version:** \`v$(jq -r '.version_number' response.json)\`"
+              echo "- **Job:** \`$(jq -r '.job_id' response.json)\`"
+              echo "- **Commit:** \`${COMMIT_SHA}\`"
+              echo "You'll get a RegForge notification when it's ready to review."
+            fi
+          } >> $GITHUB_STEP_SUMMARY

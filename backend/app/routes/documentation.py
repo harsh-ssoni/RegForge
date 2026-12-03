@@ -19,6 +19,7 @@ from app.models.project import Project
 from app.models.project_analysis import ProjectAnalysis
 from app.models.project_documentation import ProjectDocumentation
 from app.services.github_commit_service import GitHubCommitService
+from app.services.github_repository_identity import refresh_full_name
 from app.services.project_token_service import ProjectTokenService
 from app.services.service_session import get_current_user
 from app.supabase_db.session import get_db
@@ -105,10 +106,16 @@ def get_project_action_token(
 ):
     project = _get_owned_project(db, request, project_id)
     token = ProjectTokenService.generate_token(project)
+    from app.core.config import settings
+
+    public_url = (settings.PUBLIC_BASE_URL or "").strip().rstrip("/")
     return {
         "project_id": project.id,
         "token": token,
         "token_prefix": "rf_proj",
+        # Value for the REGFORGE_API_URL repository secret. GitHub's runners
+        # can only reach a public HTTPS address, never localhost.
+        "api_url": public_url if public_url.startswith("https://") else None,
     }
 
 
@@ -173,12 +180,14 @@ async def commit_documentation_version(
     if not repository or not repository.full_name or "/" not in repository.full_name:
         raise HTTPException(status_code=400, detail="Invalid GitHub repository information.")
 
-    owner, repository_name = repository.full_name.split("/", 1)
     if not repository.installation or not repository.installation.installation_id:
         raise HTTPException(status_code=400, detail="GitHub App installation not available.")
 
     try:
         access_token = await generate_installation_token(repository.installation.installation_id)
+        # Use the repo's *current* name: after an owner rename GitHub answers
+        # writes to the old name with a 307 that the client doesn't follow.
+        owner, repository_name = refresh_full_name(db, repository, access_token).split("/", 1)
         commit_service = GitHubCommitService()
         target_branch = payload.branch or repository.default_branch or "main"
         result = commit_service.commit_file(

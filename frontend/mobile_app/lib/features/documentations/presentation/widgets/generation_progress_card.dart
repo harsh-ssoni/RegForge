@@ -61,9 +61,11 @@ class GenerationProgressCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
+              // Title block takes the remaining width and ellipsizes, so the
+              // timer pill never pushes the row past narrow phone screens.
+              Expanded(
+                child: Row(
                 children: [
                   Container(
                     width: 34,
@@ -79,21 +81,33 @@ class GenerationProgressCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 12),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isReady ? 'Documentation Synthesized' : 'AI Documentation Synthesis',
-                        style: AppTypography.h4,
-                      ),
-                      Text(
-                        isReady ? '100% Assembly Complete' : 'Executing background pipeline...',
-                        style: AppTypography.caption,
-                      ),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isReady ? 'Documentation Synthesized' : 'AI Documentation Synthesis',
+                          style: AppTypography.h4,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        Text(
+                          isReady
+                              ? '100% Assembly Complete'
+                              : status.toLowerCase() == 'queued'
+                                  ? 'Waiting for the documentation worker...'
+                                  : 'Executing background pipeline...',
+                          style: AppTypography.caption,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
                   ),
                 ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
@@ -102,6 +116,7 @@ class GenerationProgressCard extends StatelessWidget {
                   border: Border.all(color: AppColors.border),
                 ),
                 child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.timer_outlined, size: 14, color: AppColors.textSecondary),
                     const SizedBox(width: 4),

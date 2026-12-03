@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Accent applied to the notification icon and app name in the shade. -->
+    <color name="regforge_notification">#7547E8</color>
+    <!-- Adaptive launcher icon background (logo sits on white). -->
+    <color name="ic_launcher_background">#FFFFFF</color>
+</resources>

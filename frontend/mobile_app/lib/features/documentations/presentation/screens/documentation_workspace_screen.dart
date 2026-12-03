@@ -64,10 +64,10 @@ class DocumentationWorkspaceScreen extends ConsumerWidget {
             commitMessage: commitMessage,
             branch: branch,
           );
-          if (ok) {
-            return ref.read(documentationWorkspaceProvider((projectId: projectId, versionId: versionId))).commitResult;
-          }
-          return null;
+          final after = ref.read(documentationWorkspaceProvider((projectId: projectId, versionId: versionId)));
+          if (ok) return after.commitResult;
+          // Surface the server's reason in the dialog instead of a generic error.
+          throw _CommitError(after.error ?? 'Commit could not be processed.');
         },
       ),
     );
@@ -82,6 +82,7 @@ class DocumentationWorkspaceScreen extends ConsumerWidget {
         versions: state.allVersions,
         currentVersionId: versionId,
         documentationId: state.version?.documentationId ?? 0,
+        projectId: projectId,
       ),
     );
   }
@@ -94,7 +95,7 @@ class DocumentationWorkspaceScreen extends ConsumerWidget {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Regenerate Documentation with AI?', style: AppTypography.h4),
         content: const Text(
-          'This will trigger a new AI documentation version via Ollama using the latest commit and hybrid context. Existing manual edits in this version will not be overwritten.',
+          'This creates a new documentation version from the same analysed commit using Ollama and the hybrid graph + vector context. The current version and any edits to it are kept in history. You will be notified when it is ready.',
           style: AppTypography.bodySmall,
         ),
         actions: [
@@ -175,16 +176,52 @@ class DocumentationWorkspaceScreen extends ConsumerWidget {
       body: SafeArea(
         child: state.isLoading
             ? const LoadingIndicator(message: 'Loading workspace...')
-            : state.error != null
+            : state.error != null && version == null
                 ? ErrorView(
                     message: state.error!,
                     onRetry: () => ref
                         .read(documentationWorkspaceProvider((projectId: projectId, versionId: versionId)).notifier)
                         .load(),
                   )
-                : ListView(
+                : RefreshIndicator(
+                    color: AppColors.primaryPurple,
+                    onRefresh: () => ref
+                        .read(documentationWorkspaceProvider((projectId: projectId, versionId: versionId)).notifier)
+                        .load(),
+                    child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
+                      // Errors from actions (save/commit/regenerate) keep the document visible.
+                      if (state.error != null) ...[
+                        _InlineMessage(
+                          icon: Icons.error_outline_rounded,
+                          color: AppColors.error,
+                          background: AppColors.errorBg,
+                          text: state.error!,
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+
+                      if (version != null && version.isFailed) ...[
+                        _InlineMessage(
+                          icon: Icons.report_gmailerrorred_rounded,
+                          color: AppColors.error,
+                          background: AppColors.errorBg,
+                          text: '${version.failureReason ?? 'Documentation generation failed.'} '
+                              'Check that Ollama, Qdrant and Neo4j are running (Profile > System Health), then retry.',
+                        ),
+                        const SizedBox(height: 12),
+                        AppButton(
+                          label: 'Retry generation',
+                          icon: const Icon(Icons.refresh_rounded, size: 18, color: Colors.white),
+                          width: double.infinity,
+                          onPressed: version.analysisId == null
+                              ? null
+                              : () => _confirmRegenerate(context, ref, state),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+
                       // Active Generation Progress Card
                       if (state.isInProgress) ...[
                         GenerationProgressCard(
@@ -232,7 +269,8 @@ class DocumentationWorkspaceScreen extends ConsumerWidget {
                       MarkdownViewer(markdown: content),
                       const SizedBox(height: 24),
 
-                      // Actions Block
+                      // Actions Block (only meaningful for a finished document)
+                      if (state.isReady)
                       Container(
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
@@ -284,7 +322,44 @@ class DocumentationWorkspaceScreen extends ConsumerWidget {
                       const SizedBox(height: 32),
                     ],
                   ),
+                  ),
       ),
     );
   }
+}
+
+class _InlineMessage extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final Color background;
+  final String text;
+
+  const _InlineMessage({
+    required this.icon,
+    required this.color,
+    required this.background,
+    required this.text,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(color: background, borderRadius: BorderRadius.circular(10)),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(width: 10),
+            Expanded(child: Text(text, style: AppTypography.bodySmall.copyWith(color: AppColors.textPrimary))),
+          ],
+        ),
+      );
+}
+
+class _CommitError implements Exception {
+  final String message;
+  const _CommitError(this.message);
+
+  @override
+  String toString() => message;
 }

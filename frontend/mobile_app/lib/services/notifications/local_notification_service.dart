@@ -1,105 +1,172 @@
+import 'dart:convert';
+import 'dart:ui' show Color;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:mobile_app/core/utils/text_utils.dart';
 
+/// Visual + audio identity of one kind of RegForge notification.
+///
+/// On Android 8+ the sound belongs to the *channel* and can't be changed
+/// after the channel exists, so each kind has its own channel. The backend
+/// sends FCM messages with the same channel id, sound, icon and colour, so
+/// notifications look and sound identical whether the app was closed (shown
+/// by Android) or open (shown here).
+class NotificationStyle {
+  final AndroidNotificationChannel channel;
+  final String largeIcon; // drawable shown on the right of the notification
+  final Color color; // tint for the small icon / app name
+
+  const NotificationStyle(this.channel, this.largeIcon, this.color);
+}
+
+const String smallIcon = 'ic_stat_regforge';
+
+const NotificationStyle readyStyle = NotificationStyle(
+  AndroidNotificationChannel(
+    'regforge_ready',
+    'Documentation ready',
+    description: 'Plays a chime when RegForge finishes generating documentation.',
+    importance: Importance.high,
+    playSound: true,
+    sound: RawResourceAndroidNotificationSound('regforge_ready'),
+  ),
+  'notif_status_ready',
+  Color(0xFF16A34A),
+);
+
+const NotificationStyle failedStyle = NotificationStyle(
+  AndroidNotificationChannel(
+    'regforge_failed',
+    'Documentation failed',
+    description: 'Alerts when RegForge could not generate documentation.',
+    importance: Importance.high,
+    playSound: true,
+    sound: RawResourceAndroidNotificationSound('regforge_failed'),
+  ),
+  'notif_status_failed',
+  Color(0xFFD94A4A),
+);
+
+/// Channel used before per-kind channels existed (no custom sound).
+const String _legacyChannelId = 'regforge_documentation';
+
+NotificationStyle styleForType(String? type) =>
+    type == 'documentation_failed' ? failedStyle : readyStyle;
+
+/// Wraps flutter_local_notifications: channel setup, foreground display,
+/// and tap callbacks. The payload is a JSON object of the FCM data fields.
 class LocalNotificationService {
-  final FlutterLocalNotificationsPlugin _notificationsPlugin = FlutterLocalNotificationsPlugin();
-  bool _isInitialized = false;
-  void Function(String? payload)? onNotificationTapped;
+  final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  bool _initialized = false;
 
-  LocalNotificationService({this.onNotificationTapped});
+  /// Called with the decoded payload when a notification shown by this
+  /// service is tapped while the app process is alive.
+  void Function(Map<String, dynamic> data)? onTap;
+
+  bool get isSupportedPlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS);
 
   Future<void> initialize() async {
-    if (_isInitialized) return;
-
+    if (_initialized || !isSupportedPlatform) return;
     try {
-      const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
-      const iosSettings = DarwinInitializationSettings(
-        requestAlertPermission: true,
-        requestBadgePermission: true,
-        requestSoundPermission: true,
+      const settings = InitializationSettings(
+        android: AndroidInitializationSettings(smallIcon),
+        // Permission is requested by firebase_messaging, not at init.
+        iOS: DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        ),
       );
-
-      const initSettings = InitializationSettings(
-        android: androidSettings,
-        iOS: iosSettings,
+      await _plugin.initialize(
+        settings,
+        onDidReceiveNotificationResponse: (response) => _dispatch(response.payload),
       );
-
-      await _notificationsPlugin.initialize(
-        initSettings,
-        onDidReceiveNotificationResponse: (NotificationResponse response) {
-          final payload = response.payload;
-          if (onNotificationTapped != null) {
-            onNotificationTapped!(payload);
-          }
-        },
-      );
-
-      _isInitialized = true;
-    } catch (e) {
-      if (kDebugMode) {
-        debugPrint('LocalNotificationService init notice (graceful desktop/test fallback): $e');
+      final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      if (android != null) {
+        await android.createNotificationChannel(readyStyle.channel);
+        await android.createNotificationChannel(failedStyle.channel);
+        await android.deleteNotificationChannel(_legacyChannelId);
       }
+      _initialized = true;
+    } catch (e) {
+      debugPrint('LocalNotificationService: init failed: $e');
     }
   }
 
-  Future<void> showNotification({
+  /// Payload of a local notification that launched the app from terminated
+  /// state (only possible for one shown while the app was in foreground and
+  /// then the app was killed).
+  Future<Map<String, dynamic>?> launchPayload() async {
+    if (!isSupportedPlatform) return null;
+    try {
+      final details = await _plugin.getNotificationAppLaunchDetails();
+      if (details?.didNotificationLaunchApp ?? false) {
+        return decodePayload(details!.notificationResponse?.payload);
+      }
+    } catch (e) {
+      debugPrint('LocalNotificationService: launch details unavailable: $e');
+    }
+    return null;
+  }
+
+  Future<void> show({
     required int id,
     required String title,
     required String body,
-    String? payload,
+    required Map<String, dynamic> data,
+    String? tag,
   }) async {
+    if (!_initialized) return;
+    final style = styleForType(data['type']?.toString());
     try {
-      const androidDetails = AndroidNotificationDetails(
-        'regforge_notifications',
-        'RegForge Notifications',
-        channelDescription: 'Updates for documentation generation, codebase analysis, and GitHub commits.',
-        importance: Importance.high,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
-      );
-
-      const iosDetails = DarwinNotificationDetails(
-        presentAlert: true,
-        presentBadge: true,
-        presentSound: true,
-      );
-
-      const notificationDetails = NotificationDetails(
-        android: androidDetails,
-        iOS: iosDetails,
-      );
-
-      await _notificationsPlugin.show(
+      await _plugin.show(
         id,
         title,
         body,
-        notificationDetails,
-        payload: payload,
+        NotificationDetails(
+          android: AndroidNotificationDetails(
+            style.channel.id,
+            style.channel.name,
+            channelDescription: style.channel.description,
+            importance: Importance.high,
+            priority: Priority.high,
+            visibility: NotificationVisibility.public,
+            icon: smallIcon,
+            color: style.color,
+            largeIcon: DrawableResourceAndroidBitmap(style.largeIcon),
+            styleInformation: BigTextStyleInformation(body),
+            // Same tag as the FCM message => replaces instead of duplicating.
+            tag: tag,
+          ),
+          iOS: const DarwinNotificationDetails(
+            presentAlert: true,
+            presentBadge: true,
+            presentSound: true,
+          ),
+        ),
+        payload: jsonEncode(data),
       );
     } catch (e) {
-      if (kDebugMode) {
-        debugPrint('LocalNotificationService: Failed to display notification: $e');
-      }
+      debugPrint('LocalNotificationService: show failed: $e');
     }
   }
 
-  Future<void> showDocumentationReadyNotification({
-    required String repositoryName,
-    required String commitSha,
-    required int projectId,
-    required int versionId,
-  }) async {
-    final title = 'RegForge Documentation Ready';
-    final body =
-        'Your documentation for $repositoryName has been generated successfully for commit ${TextUtils.shortSha(commitSha)}.';
-    final payload = '/documentations/project/$projectId/version/$versionId';
+  void _dispatch(String? payload) {
+    final data = decodePayload(payload);
+    if (data != null) onTap?.call(data);
+  }
 
-    await showNotification(
-      id: versionId,
-      title: title,
-      body: body,
-      payload: payload,
-    );
+  @visibleForTesting
+  static Map<String, dynamic>? decodePayload(String? payload) {
+    if (payload == null || payload.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(payload);
+      return decoded is Map<String, dynamic> ? decoded : null;
+    } catch (_) {
+      // Legacy payloads were bare route strings.
+      return payload.startsWith('/') ? {'route': payload} : null;
+    }
   }
 }

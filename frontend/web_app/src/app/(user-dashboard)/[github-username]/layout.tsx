@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { DashboardDataProvider } from "@/components/user-dashboard/dashboard-data-provider";
 import { DashboardShell } from "@/components/user-dashboard/dashboard-shell";
+import { serverApiUrl } from "@/lib/server-api-url";
 
 interface DashboardLayoutProps {
   children: ReactNode;
@@ -25,7 +26,7 @@ export default async function DashboardLayout({
     redirect("/");
   }
 
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+  const apiUrl = serverApiUrl();
 
   if (!apiUrl) {
     throw new Error("NEXT_PUBLIC_API_URL is not configured.");

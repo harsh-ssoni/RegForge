@@ -46,3 +46,11 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Local build-time environment profiles (copy from env/*.example.json)
+/env_profiles/*.json
+!/env_profiles/*.example.json
+/.env
+
+# Stray copy of the generated .flutter-plugins-dependencies
+flutter-plugins-dependencies

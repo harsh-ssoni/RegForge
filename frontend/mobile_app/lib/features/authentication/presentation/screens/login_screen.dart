@@ -6,7 +6,9 @@ import 'package:mobile_app/config/app_constants.dart';
 import 'package:mobile_app/core/theme/app_colors.dart';
 import 'package:mobile_app/core/theme/app_typography.dart';
 import 'package:mobile_app/features/authentication/providers/auth_provider.dart';
+import 'package:mobile_app/services/notifications/deep_link.dart';
 import 'package:mobile_app/shared/widgets/app_button.dart';
+import 'package:mobile_app/shared/widgets/regforge_logo.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -26,8 +28,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     if (!mounted) return;
     setState(() => _isLaunching = false);
 
-    if (result == true) {
-      context.go('/dashboard');
+    if (result == true || ref.read(authProvider) is Authenticated) {
+      final pending = ref.read(pendingDeepLinkProvider.notifier).take();
+      context.go(pending ?? '/dashboard');
     }
   }
 
@@ -44,26 +47,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const Spacer(),
-              Container(
-                width: 80,
-                height: 80,
-                decoration: BoxDecoration(
-                  color: AppColors.primaryPurple,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x337547E8),
-                      blurRadius: 24,
-                      offset: Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.auto_awesome,
-                  color: Colors.white,
-                  size: 44,
-                ),
-              ),
+              const RegForgeLogo(size: 104),
               const SizedBox(height: 28),
               const Text(
                 'Welcome to ${AppConstants.appName}',
@@ -78,6 +62,36 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
               const SizedBox(height: 36),
 
+              if (authState is Unauthenticated && authState.reason != null) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningBg,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.lock_clock_rounded, color: AppColors.warning, size: 20),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          authState.reason!,
+                          style: AppTypography.caption.copyWith(color: AppColors.textPrimary),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 20),
+              ],
+              if (ref.watch(pendingDeepLinkProvider) != null) ...[
+                Text(
+                  'Sign in to open the documentation from your notification.',
+                  style: AppTypography.caption.copyWith(color: AppColors.primaryPurple),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+              ],
               if (authState is AuthError) ...[
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -153,8 +167,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ),
               const Spacer(),
-              const Text(
-                'RegForge Mobile v1.0.1 • Connected to FastAPI Backend',
+              Text(
+                'RegForge Mobile v${AppConstants.appVersion}',
                 style: AppTypography.caption,
               ),
               const SizedBox(height: 16),

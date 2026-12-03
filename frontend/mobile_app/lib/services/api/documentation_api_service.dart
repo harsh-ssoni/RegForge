@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:mobile_app/core/network/api_endpoints.dart';
 import 'package:mobile_app/core/network/dio_client.dart';
 import 'package:mobile_app/models/documentation/documentation_models.dart';
@@ -21,8 +22,11 @@ class DocumentationApiService {
     int projectId,
     int analysisId,
   ) async {
+    // Queueing touches the database several times; on a slow link it can
+    // exceed the default 20 s even though it succeeds.
     final response = await _dioClient.post(
       ApiEndpoints.generateDocumentation(projectId, analysisId),
+      options: Options(receiveTimeout: const Duration(seconds: 60)),
     );
     final data = response.data as Map<String, dynamic>;
     return DocumentationGenerationResponse.fromJson(data);

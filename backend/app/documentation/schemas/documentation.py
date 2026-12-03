@@ -20,6 +20,9 @@ class DocumentationVersionResponse(BaseModel):
     failure_reason: str | None
     created_at: datetime
     updated_at: datetime
+    # Worker progress, e.g. {"stage": "writing"} (snapshot | indexing |
+    # retrieval | writing). None for versions generated before this existed.
+    generation_metadata: dict | None = None
 
 
 class DocumentationGenerationResponse(BaseModel):

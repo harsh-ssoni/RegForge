@@ -588,6 +588,76 @@ class GraphBuilder:
         return candidates
 
     # ==========================================================
+    # Code relations (CALLS / INSTANTIATES / INHERITS / OVERRIDES)
+    # ==========================================================
+
+    CODE_RELATION_BATCH = 500
+
+    def create_code_relations(
+        self,
+        project_id: int,
+        analysis_id: int,
+        code_index,
+    ) -> dict[str, int]:
+        """
+        Write function-level relations from a change-impact CodeIndex.
+
+        Edges carry `line` (call site) and `confidence` (how the target
+        was resolved: local, import, self, name_match).
+        """
+
+        code_index.build_relations()
+
+        def node(block) -> tuple[str, str]:
+            if block.kind == "module":
+                return "File", self._file_node_id(project_id, analysis_id, block.file_path)
+            label = "Class" if block.kind == "class" else "Function"
+            node_id = (
+                f"{block.symbol_type}:{project_id}:{analysis_id}:"
+                f"{block.file_path}:{block.name}:{block.start_line}"
+            )
+            return label, node_id
+
+        grouped: dict[tuple[str, str, str], list[dict]] = {}
+
+        def add(rel_type: str, source_id: str, target_id: str, **props) -> None:
+            source = code_index.block(source_id)
+            target = code_index.block(target_id)
+            if source is None or target is None:
+                return
+            source_label, source_node = node(source)
+            target_label, target_node = node(target)
+            grouped.setdefault((rel_type, source_label, target_label), []).append(
+                {"source": source_node, "target": target_node, "props": props}
+            )
+
+        for edge in code_index.call_edges:
+            add("CALLS", edge.caller_id, edge.callee_id, line=edge.line, confidence=edge.confidence)
+        for edges in code_index.instantiated_by.values():
+            for edge in edges:
+                add("INSTANTIATES", edge.caller_id, edge.callee_id, line=edge.line, confidence=edge.confidence)
+        for derived, bases in code_index.base_classes.items():
+            for base in bases:
+                add("INHERITS", derived, base)
+        for method, overridden in code_index.overrides.items():
+            for base_method in overridden:
+                add("OVERRIDES", method, base_method)
+
+        counts: dict[str, int] = {}
+        for (rel_type, source_label, target_label), rows in grouped.items():
+            query = f"""
+            UNWIND $rows AS row
+            MATCH (source:{source_label} {{node_id: row.source}})
+            MATCH (target:{target_label} {{node_id: row.target}})
+            MERGE (source)-[r:{rel_type}]->(target)
+            SET r += row.props
+            """
+            for start in range(0, len(rows), self.CODE_RELATION_BATCH):
+                self.client.execute_write(query, {"rows": rows[start:start + self.CODE_RELATION_BATCH]})
+            counts[rel_type] = counts.get(rel_type, 0) + len(rows)
+        return counts
+
+    # ==========================================================
     # Clear Analysis
     # ==========================================================
 

@@ -1,0 +1,333 @@
+# RegForge platform: one Compose project for Podman (podman-compose / podman compose).
+#
+#   cp .env.example .env              # stack-level settings (Neo4j password, ports, ...)
+#   cp backend/.env.example backend/.env   # application settings (DB, GitHub, Firebase)
+#   podman compose up -d --build
+#
+# Internal service addresses (container-to-container on the regforge network):
+#   redis:6379  qdrant:6333  neo4j:7687  ollama:11434  backend:8001
+# See docs/PODMAN.md for startup, shutdown and troubleshooting.
+
+name: regforge
+
+x-backend-env: &backend-env
+  # Override host-oriented values from backend/.env with in-network addresses.
+  REDIS_URL: redis://redis:6379/0
+  QDRANT_URL: http://qdrant:6333
+  NEO4J_URI: bolt://neo4j:7687
+  NEO4J_USERNAME: neo4j
+  NEO4J_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+  OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://ollama:11434}
+  OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+
+services:
+  # ---------------------------------------------------------------- data tier
+  redis:
+    image: docker.io/library/redis:7.4-alpine
+    container_name: regforge-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - regforge_redis_data:/data
+    networks: [regforge]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  qdrant:
+    image: docker.io/qdrant/qdrant:${QDRANT_VERSION:-v1.13.6}
+    container_name: regforge-qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+    volumes:
+      - regforge_qdrant_data:/qdrant/storage
+    networks: [regforge]
+    healthcheck:
+      # The image ships without curl/wget; probe the readiness endpoint via bash.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf \"GET /readyz HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q \"200 OK\" <&3'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  neo4j:
+    image: docker.io/library/neo4j:5-community
+    container_name: regforge-neo4j
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: neo4j/${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+      # Neo4j otherwise sizes heap + page cache from the VM's total RAM; the
+      # code graph is small, so cap it to leave room for Ollama and builds.
+      NEO4J_server_memory_heap_initial__size: "256m"
+      NEO4J_server_memory_heap_max__size: "768m"
+      NEO4J_server_memory_pagecache_size: "256m"
+      # For the health check only. Must NOT start with NEO4J_: the image turns
+      # every NEO4J_* variable into a neo4j.conf setting and refuses to start.
+      HEALTHCHECK_PASSWORD: ${NEO4J_PASSWORD:?Set NEO4J_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:7474:7474"
+      - "127.0.0.1:7687:7687"
+    volumes:
+      - regforge_neo4j_data:/data
+      - regforge_neo4j_logs:/logs
+    networks: [regforge]
+    healthcheck:
+      test: ["CMD-SHELL", "cypher-shell -u neo4j -p \"$$HEALTHCHECK_PASSWORD\" 'RETURN 1' >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  # ----------------------------------------------------------- local LLM tier
+  ollama:
+    image: docker.io/ollama/ollama:${OLLAMA_IMAGE_TAG:-latest}
+    container_name: regforge-ollama
+    restart: unless-stopped
+    environment:
+      # Unload the model after 10 idle minutes (frees ~2.5-5 GB). Holding it
+      # for 24h left the Podman VM short of memory, and WSL stops the whole
+      # VM when memory runs out. A cold start reloads it in ~30 s.
+      OLLAMA_KEEP_ALIVE: "10m"
+      OLLAMA_HOST: "0.0.0.0"
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - regforge_ollama_models:/root/.ollama
+    networks: [regforge]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  ollama-init:
+    # One-shot: pulls the documentation model if missing, then exits 0.
+    image: docker.io/ollama/ollama:${OLLAMA_IMAGE_TAG:-latest}
+    container_name: regforge-ollama-init
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      MODEL: ${OLLAMA_MODEL:-qwen2.5-coder:7b}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        if ollama list | grep -q "$$MODEL"; then
+          echo "Model $$MODEL already present."
+        else
+          echo "Pulling $$MODEL ..."
+          ollama pull "$$MODEL"
+        fi
+    networks: [regforge]
+
+  # ------------------------------------------------------------- application
+  migrate:
+    # One-shot: applies Alembic migrations to Supabase PostgreSQL, then exits.
+    build:
+      context: ./backend
+      dockerfile: Containerfile
+    image: localhost/regforge-backend:1.3.0
+    container_name: regforge-migrate
+    restart: "no"
+    env_file: ./backend/.env
+    environment: *backend-env
+    command: ["alembic", "upgrade", "head"]
+    networks: [regforge]
+
+  backend:
+    image: localhost/regforge-backend:1.3.0
+    container_name: regforge-backend
+    restart: unless-stopped
+    env_file: ./backend/.env
+    environment: *backend-env
+    ports:
+      - "${BACKEND_PORT:-8001}:8001"
+    volumes:
+      - ./backend/secrets:/app/secrets:ro
+      - regforge_hf_cache:/app/.cache/huggingface
+    networks: [regforge]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      # /health/ready checks PostgreSQL + Redis (HEALTH_REQUIRED_COMPONENTS)
+      # and reports Qdrant/Neo4j/Ollama/workers; 503 => container unhealthy.
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8001/health/ready"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 40s
+
+  worker:
+    image: localhost/regforge-backend:1.3.0
+    container_name: regforge-worker
+    restart: unless-stopped
+    env_file: ./backend/.env
+    environment:
+      <<: *backend-env
+      WORKER_METRICS_PORT: "9808"
+      # Exactly one worker runs (solo pool); lets startup recovery release
+      # messages left "taken" by a worker that was killed mid-task.
+      WORKER_SINGLE_REPLICA: "true"
+      # Embedding-model download: plain HTTP with a timeout, so a stalled
+      # connection errors out and the task retry resumes the partial file
+      # instead of hanging forever (seen on a flaky network).
+      HF_HUB_DISABLE_XET: "1"
+      HF_HUB_DOWNLOAD_TIMEOUT: "60"
+      HF_HUB_ETAG_TIMEOUT: "30"
+    command:
+      [
+        "celery", "-A", "app.workers.celery_app.celery_app", "worker",
+        "--loglevel=INFO", "--queues=documentation,impact",
+        # One process: Ollama inference is serial anyway, and it keeps
+        # Prometheus counters exact without multiprocess mode.
+        "--pool=solo", "--hostname=documentation@%h",
+      ]
+    ports:
+      - "127.0.0.1:9808:9808"
+    volumes:
+      - ./backend/secrets:/app/secrets:ro
+      - regforge_hf_cache:/app/.cache/huggingface
+    networks: [regforge]
+    # No dependency on `backend`: the worker talks to Redis/Qdrant/Neo4j/DB
+    # directly, and depending on backend made every backend redeploy
+    # recreate (and kill) the worker mid-generation.
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      neo4j:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.healthcheck"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+
+  test-runner:
+    # Runs generated tests. The only service with the Podman API socket: it
+    # creates throwaway sandbox containers (no network, all capabilities
+    # dropped, unprivileged user, memory/CPU/process limits, killed on
+    # timeout). The socket is root-only inside the Podman machine, so this
+    # worker runs as root; it consumes nothing but the "tests" queue, keeping
+    # documentation and impact work in the unprivileged worker.
+    image: localhost/regforge-backend:1.3.0
+    container_name: regforge-test-runner
+    restart: unless-stopped
+    user: "0:0"
+    env_file: ./backend/.env
+    environment:
+      <<: *backend-env
+      WORKER_ROLE: "tests"
+      WORKER_SINGLE_REPLICA: "true"
+      SANDBOX_SOCKET_PATH: /var/run/podman/podman.sock
+      C_FORCE_ROOT: "true"
+    command:
+      [
+        "celery", "-A", "app.workers.celery_app.celery_app", "worker",
+        "--loglevel=INFO", "--queues=tests",
+        "--pool=solo", "--hostname=tests@%h",
+      ]
+    volumes:
+      - ./backend/secrets:/app/secrets:ro
+      - regforge_podman_socket:/var/run/podman
+    networks: [regforge]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-m", "app.workers.healthcheck"]
+      interval: 60s
+      timeout: 30s
+      retries: 3
+      start_period: 60s
+
+  web:
+    build:
+      context: ./frontend/web_app
+      dockerfile: Containerfile
+      args:
+        NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8001}
+    image: localhost/regforge-web:1.3.0
+    container_name: regforge-web
+    restart: unless-stopped
+    environment:
+      # Server-side (SSR) requests go straight to the backend on the Podman
+      # network; NEXT_PUBLIC_API_URL (baked in at build) is for the browser.
+      API_INTERNAL_URL: http://backend:8001
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    networks: [regforge]
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      # Defined here, not in the Containerfile: Podman builds OCI images,
+      # which drop Dockerfile HEALTHCHECK instructions.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  # -------------------------------------------------------------- monitoring
+  watchdock:
+    # Container watchdog: alerts (via ntfy) when any RegForge container
+    # crashes, turns unhealthy (failed health check above) or recovers.
+    # Reads the Podman socket through its Docker-compatible API.
+    image: ghcr.io/cobanov/watchdock:${WATCHDOCK_VERSION:-1}
+    container_name: regforge-watchdock
+    restart: unless-stopped
+    ports:
+      # The dashboard has no login: keep it on localhost.
+      - "127.0.0.1:9622:9622"
+    environment:
+      DOCKER_SOCKET: /var/run/podman/podman.sock
+    volumes:
+      # The Podman API socket directory, exposed through a named bind volume:
+      # its path is resolved inside the Podman machine, so podman-compose on
+      # Windows cannot rewrite it into a C: drive path.
+      - regforge_podman_socket:/var/run/podman:ro
+      - regforge_watchdock_data:/data
+    networks: [regforge]
+
+volumes:
+  regforge_redis_data:
+  regforge_qdrant_data:
+  regforge_neo4j_data:
+  regforge_neo4j_logs:
+  regforge_ollama_models:
+  regforge_hf_cache:
+  regforge_watchdock_data:
+  regforge_podman_socket:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      # rootful machine: /run/podman   rootless: /run/user/1000/podman
+      device: ${CONTAINER_SOCKET_DIR:-/run/podman}
+
+networks:
+  regforge:
+    name: regforge

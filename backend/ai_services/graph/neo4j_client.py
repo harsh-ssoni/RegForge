@@ -3,10 +3,7 @@ from typing import Any, Generator
 
 from neo4j import Driver, GraphDatabase
 
-
-NEO4J_URI = "bolt://localhost:7687"
-NEO4J_USERNAME = "neo4j"
-NEO4J_PASSWORD = "reqforge123"
+from app.core.config import settings
 
 
 class Neo4jClient:
@@ -16,13 +13,17 @@ class Neo4jClient:
 
     def __init__(
         self,
-        uri: str = NEO4J_URI,
-        username: str = NEO4J_USERNAME,
-        password: str = NEO4J_PASSWORD,
+        uri: str | None = None,
+        username: str | None = None,
+        password: str | None = None,
     ):
+        # Connection details come from settings (NEO4J_URI / NEO4J_USERNAME /
+        # NEO4J_PASSWORD) so the same code works on the host and inside the
+        # Podman network, and no credential is hardcoded.
         self.driver: Driver = GraphDatabase.driver(
-            uri,
-            auth=(username, password),
+            uri or settings.NEO4J_URI,
+            auth=(username or settings.NEO4J_USERNAME, password or settings.NEO4J_PASSWORD),
+            connection_timeout=10,
         )
 
     def verify_connection(self) -> bool:

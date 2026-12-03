@@ -41,6 +41,13 @@ from ai_services.graph.graph_builder import (
 
 from ai_services.graph.neo4j_client import Neo4jClient
 
+from ai_services.change_impact.code_index import CodeIndex
+
+import logging
+
+
+logger = logging.getLogger(__name__)
+
 
 class ProjectAnalysisService:
     """
@@ -571,6 +578,38 @@ class ProjectAnalysisService:
                     analysis_id=analysis_id,
                     dependency=dependency,
                 )
+
+        # ------------------------------------------------------
+        # PASS 5
+        # Function-level relations: CALLS, INSTANTIATES,
+        # INHERITS, OVERRIDES.
+        #
+        # Best effort: the file graph above is already complete,
+        # so a failure here must not fail the analysis.
+        # ------------------------------------------------------
+
+        try:
+            code_index = CodeIndex.from_file_asts(
+                analysis_result["files"]
+            )
+
+            counts = graph_builder.create_code_relations(
+                project_id=project_id,
+                analysis_id=analysis_id,
+                code_index=code_index,
+            )
+
+            logger.info(
+                "Analysis %s code relations: %s",
+                analysis_id,
+                counts,
+            )
+
+        except Exception:
+            logger.exception(
+                "Could not build code relations for analysis %s",
+                analysis_id,
+            )
 
     # ==========================================================
     # Helpers

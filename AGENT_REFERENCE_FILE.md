@@ -1356,3 +1356,34 @@ Ran full automated test suite via `flutter test`:
 
 
 
+
+## 34. Final-evaluation integration: mobile push, Podman, WatchDock — 2 December 2026
+
+Faculty feedback (evaluation 2): add a mobile app for notifications and for approving commits/changes; use WatchDog instead of Grafana; replace Docker with Podman.
+
+### Corrections to earlier sections (verified against code)
+- `frontend/mobile_app/lib/config/env/app_env.dart` was **never committed**: the root `.gitignore` rule `env/` (meant for Python venvs) matched it. The app could not compile from a clone. The rule is now `/env/` and `/backend/env/`, and the file is committed. Configuration now uses `--dart-define-from-file=env_profiles/*.json`; the `.env` asset and `flutter_dotenv` are removed.
+- The mobile `DocumentationStatusModel` read keys the backend never sends (`latest_commit_sha`, `active_version_number`, …), so every status field was null. It is aligned to `DocumentationStatusResponse`.
+- Mobile "notifications" were synthesised from `/api/overview/telemetry`, stamped with `DateTime.now()`, and fired only while the app was open on a workspace screen. Taps did nothing (`onNotificationTapped` was never set). The "Local Development Mode" login created a fake session. All of this is replaced (below).
+- `github_activity_backfill_service.py` still had the section-7 bug (`token_data.get("token")` on a `str`). Fixed and regression-tested.
+- `ai_services/graph/neo4j_client.py` hardcoded `bolt://localhost:7687` and the password; it now reads `NEO4J_URI/NEO4J_USERNAME/NEO4J_PASSWORD` from settings.
+- `/api/models/*` (switch, pull, test inference) had no authentication; it now requires a session.
+- Grafana/Prometheus were never implemented; there was no monitoring configuration at all.
+
+### Implemented
+- **Backend notifications**: tables `mobile_devices` and `user_notifications` (migration `d4f8a2c6e1b3`); `app/notifications/{service,fcm_client}.py`; routes `POST /api/notifications/devices`, `POST /api/notifications/devices/unregister`, `GET /api/notifications`, `POST /api/notifications/{id}/read`, `POST /api/notifications/read-all`. The Celery task calls `_notify()` on success and on *final* failure only; a unique `dedupe_key` prevents duplicates across retries. FCM is optional (`FIREBASE_CREDENTIALS_PATH`); invalid tokens are deactivated.
+- **Observability**: `app/observability/{metrics,health,middleware}.py`; `GET /health/ready` (dependency checks with a hard deadline; 503 when a `HEALTH_REQUIRED_COMPONENTS` entry is down), `GET /metrics`, `GET /api/monitoring/status`; worker metrics on `WORKER_METRICS_PORT`.
+- **Mobile**: FCM (`firebase_core`, `firebase_messaging`) plus local notifications on channel `regforge_documentation`; validated deep links (`DeepLinks`, `pendingDeepLinkProvider`) that survive cold start and re-login; the router is built once with `refreshListenable`; global 401 → session-expired sign-out; server-backed Alerts feed; Generate/Regenerate/Open-latest documentation on project details; failure card with retry; progress stage from real status; System Health screen. Package is `com.regforge.mobile`; core library desugaring is enabled; the Google Services plugin is applied only when `google-services.json` exists.
+- **Podman**: single `compose.yaml` (redis, qdrant, neo4j, ollama, ollama-init, migrate, backend, worker, web, watchdock), `Containerfile`s, fully qualified images, compose-level health checks, named volumes, `.env.example` + `backend/.env.example`. Old `docker-compose*.yml` files are removed.
+- **WatchDock**: `ghcr.io/cobanov/watchdock` watches the Podman socket and sends ntfy alerts on crash/unhealthy/recovered. See `docs/MONITORING.md`.
+
+### Runbooks
+`docs/PODMAN.md`, `docs/MONITORING.md`, `frontend/mobile_app/README.md`.
+
+### Verification actually run (2 December 2026)
+- Backend: `pytest tests` → **22 passed** (SQLite, no external services): notification dedupe, FCM payload/invalid-token handling, notification API auth and ownership, readiness/metrics, `/api/models` auth, backfill token regression, Neo4j settings, and the Celery task notifying on success, on final failure, and not on retryable failure.
+- Alembic: single head `d4f8a2c6e1b3`; offline SQL generated cleanly. **Not applied**: Supabase was unreachable (pooler `EAUTHQUERY`, then connect timeout; the project looks paused).
+- Mobile: Flutter 3.50.1 / Dart 3.14. `flutter analyze` → 0 errors (3 warnings: 2 pre-existing in a test, 1 fixed). `flutter test` → **36 passed**. `flutter build apk` reached Gradle configuration but **failed downloading Android NDK 28.2.13676358** (network `Connection reset`, twice). Not yet built or run on a device.
+- Podman 5.8.10 (WSL machine, rootful) + podman-compose 1.6.0. Verified healthy: redis, qdrant, neo4j (cypher-shell auth), worker (`python -m app.workers.healthcheck`). Backend image built (2.05 GB, CPU torch); backend starts, and `/health/ready` reached redis/qdrant/neo4j/celery over the Podman network (database down because of Supabase).
+- WatchDock verified against Podman: lists containers; alerts on stop/kill/start/restart. **It cannot see "unhealthy" through Podman's Docker-compatible API**, so the stack runs with `--health-on-failure=restart` (`scripts/regforge.ps1`), which restarts the container and produces an alert (verified).
+- Bugs found during container testing and fixed: the Neo4j image rejects any `NEO4J_*` variable that isn't a setting; podman-compose on Windows rewrites `/run/...` socket binds to `C:\run\...` (fixed with a named bind volume); the worker health check relied on `$HOSTNAME`, which is unset; the worker hung at import on an unreachable database (removed the import-time DB call and added `connect_timeout=10`).

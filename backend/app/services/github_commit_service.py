@@ -195,7 +195,7 @@ class GitHubCommitService:
 
         existing_sha = None
         try:
-            get_resp = httpx.get(url, headers=headers, params=params, timeout=15.0)
+            get_resp = httpx.get(url, headers=headers, params=params, timeout=15.0, follow_redirects=True)
             if get_resp.status_code == 200:
                 existing_sha = get_resp.json().get("sha")
         except Exception:
@@ -211,11 +211,11 @@ class GitHubCommitService:
         if existing_sha:
             payload["sha"] = existing_sha
 
-        put_resp = httpx.put(url, headers=headers, json=payload, timeout=30.0)
+        put_resp = httpx.put(url, headers=headers, json=payload, timeout=30.0, follow_redirects=True)
         put_resp.raise_for_status()
         data = put_resp.json()
         return {
             "commit_sha": data.get("commit", {}).get("sha", ""),
             "html_url": data.get("content", {}).get("html_url", ""),
             "file_path": file_path,
-        }
+        }

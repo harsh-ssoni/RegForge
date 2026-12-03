@@ -68,9 +68,15 @@ class AuthService {
         debugPrint('AuthService: Backend logout notice (clearing local session regardless): $e');
       }
     } finally {
-      await _storageService.deleteSessionId();
-      await _storageService.deleteCachedUser();
+      await clearLocalSession();
     }
+  }
+
+  /// Forget the session on this device without calling the server
+  /// (used when the server already rejected it).
+  Future<void> clearLocalSession() async {
+    await _storageService.deleteSessionId();
+    await _storageService.deleteCachedUser();
   }
 }
 

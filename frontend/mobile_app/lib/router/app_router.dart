@@ -12,6 +12,7 @@ import 'package:mobile_app/features/notifications/presentation/screens/notificat
 import 'package:mobile_app/features/profile/presentation/screens/profile_screen.dart';
 import 'package:mobile_app/features/projects/presentation/screens/project_details_screen.dart';
 import 'package:mobile_app/features/projects/presentation/screens/projects_screen.dart';
+import 'package:mobile_app/features/profile/presentation/screens/system_health_screen.dart';
 import 'package:mobile_app/features/splash/presentation/screens/splash_screen.dart';
 import 'package:mobile_app/router/route_guards.dart';
 import 'package:mobile_app/shared/layouts/scaffold_with_nav_bar.dart';
@@ -23,13 +24,26 @@ final _shellNavigatorDocs = GlobalKey<NavigatorState>(debugLabel: 'docsNav');
 final _shellNavigatorAlerts = GlobalKey<NavigatorState>(debugLabel: 'alertsNav');
 final _shellNavigatorProfile = GlobalKey<NavigatorState>(debugLabel: 'profileNav');
 
-final appRouterProvider = Provider<GoRouter>((ref) {
-  final authState = ref.watch(authProvider);
+/// Re-runs the router's redirect when auth state changes, without
+/// rebuilding the GoRouter (which would drop the navigation stack and any
+/// in-flight deep link from a notification tap).
+class _AuthRefresh extends ChangeNotifier {
+  _AuthRefresh(Ref ref) {
+    ref.listen<AuthState>(authProvider, (previous, next) {
+      if (previous.runtimeType != next.runtimeType) notifyListeners();
+    });
+  }
+}
 
-  return GoRouter(
+final appRouterProvider = Provider<GoRouter>((ref) {
+  final refresh = _AuthRefresh(ref);
+  ref.onDispose(refresh.dispose);
+
+  final router = GoRouter(
     navigatorKey: _rootNavigatorKey,
     initialLocation: '/splash',
-    redirect: (context, state) => RouteGuards.authGuard(context, state, authState),
+    refreshListenable: refresh,
+    redirect: (context, state) => RouteGuards.authGuard(context, state, ref.read(authProvider)),
     routes: [
       GoRoute(
         path: '/splash',
@@ -135,6 +149,13 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/profile',
                 builder: (context, state) => const ProfileScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'system-health',
+                    parentNavigatorKey: _rootNavigatorKey,
+                    builder: (context, state) => const SystemHealthScreen(),
+                  ),
+                ],
               ),
             ],
           ),
@@ -142,4 +163,6 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(router.dispose);
+  return router;
 });

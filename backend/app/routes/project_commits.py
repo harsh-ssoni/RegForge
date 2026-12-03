@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.models.github_repositories import GitHubRepository
 from app.models.project import Project
 from app.auth.github_app import generate_installation_token
+from app.services.github_repository_identity import refresh_full_name
 from app.services.github_commit_service import GitHubCommitService
 from app.services.service_session import get_current_user
 from app.supabase_db.session import get_db
@@ -74,6 +75,9 @@ async def get_project_commits(
         access_token = await generate_installation_token(
             installation_id
         )
+
+        full_name = refresh_full_name(db, repository, access_token)
+        owner, repository_name = full_name.split("/", 1)
 
         service = GitHubCommitService()
 

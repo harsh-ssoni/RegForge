@@ -32,5 +32,14 @@ class ApiEndpoints {
       '/api/projects/$projectId/documentation/versions/$versionId/commit';
   static String catalogHistoricalVersion(int docId, int versionId) =>
       '/api/documentation/$docId/versions/$versionId';
-}
 
+  // Notifications (server feed + FCM device registration)
+  static const String notifications = '/api/notifications';
+  static String notificationRead(int id) => '/api/notifications/$id/read';
+  static const String notificationsReadAll = '/api/notifications/read-all';
+  static const String notificationDevices = '/api/notifications/devices';
+  static const String notificationDevicesUnregister = '/api/notifications/devices/unregister';
+
+  // Monitoring
+  static const String monitoringStatus = '/api/monitoring/status';
+}

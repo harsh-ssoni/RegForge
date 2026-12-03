@@ -13,6 +13,7 @@ from app.documentation.services.documentation_stale_service import Documentation
 from app.models.github_repositories import GitHubRepository
 from app.models.project import Project
 from app.models.project_analysis import ProjectAnalysis
+from app.models.project_documentation import ProjectDocumentation
 from app.services.github_commit_service import GitHubCommitService
 from app.services.project_analysis_service import ProjectAnalysisService
 from app.services.project_token_service import ProjectTokenService
@@ -51,15 +52,16 @@ class ActionDocCheckResponse(BaseModel):
 class ActionDocSyncRequest(BaseModel):
     commit_sha: str = Field(..., description="Commit SHA to synchronize documentation against")
     branch: str = Field(default="main", description="Target branch")
+    commit_message: str | None = Field(default=None, description="Head commit message (used to skip RegForge's own commits)")
 
 
 class ActionDocSyncResponse(BaseModel):
     project_id: int
-    documentation_id: int
-    version_id: int
-    version_number: int
-    job_id: int
-    status: str
+    documentation_id: int | None = None
+    version_id: int | None = None
+    version_number: int | None = None
+    job_id: int | None = None
+    status: str  # queued | skipped
     message: str
 
 
@@ -204,6 +206,23 @@ async def sync_documentation(
     )
     if not repo:
         raise HTTPException(status_code=404, detail="Repository not found.")
+
+    # Never regenerate because of RegForge's own documentation commit: that
+    # push would trigger the workflow again and loop forever.
+    own_commit = (
+        db.query(ProjectDocumentation)
+        .filter(
+            ProjectDocumentation.project_id == project.id,
+            ProjectDocumentation.committed_commit_sha == payload.commit_sha,
+        )
+        .first()
+    )
+    if own_commit or "via regforge" in (payload.commit_message or "").lower():
+        return ActionDocSyncResponse(
+            project_id=project.id,
+            status="skipped",
+            message=f"Commit {payload.commit_sha[:7]} was made by RegForge; documentation is already current.",
+        )
 
     # Find existing analysis for commit or use latest analysis
     analysis = (

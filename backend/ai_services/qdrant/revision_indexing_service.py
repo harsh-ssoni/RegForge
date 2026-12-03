@@ -98,6 +98,29 @@ def index_revision_snapshot(
     _ensure_payload_indexes(collection_name)
 
     client = get_qdrant_client()
+
+    # Already indexed (retry or regeneration of the same commit): embedding
+    # every chunk again on CPU took ~4 minutes for nothing.
+    existing = client.count(
+        collection_name=collection_name,
+        count_filter=models.Filter(must=[
+            models.FieldCondition(key="project_id", match=models.MatchValue(value=str(project_id))),
+            models.FieldCondition(key="repository_id", match=models.MatchValue(value=str(repository_id))),
+            models.FieldCondition(key="commit_sha", match=models.MatchValue(value=commit_sha)),
+        ]),
+        exact=True,
+    ).count
+    if chunks and existing >= len(chunks):
+        return {
+            "project_id": project_id,
+            "repository_id": repository_id,
+            "analysis_id": analysis_id,
+            "commit_sha": commit_sha,
+            "files_indexed": len(files),
+            "chunks_indexed": 0,
+            "skipped_already_indexed": existing,
+        }
+
     indexed_count = 0
 
     for offset in range(0, len(chunks), batch_size):

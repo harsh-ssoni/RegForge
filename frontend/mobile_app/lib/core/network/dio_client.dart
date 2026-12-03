@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:mobile_app/config/app_config.dart';
+import 'package:mobile_app/config/app_constants.dart';
 import 'package:mobile_app/core/network/api_interceptors.dart';
 import 'package:mobile_app/services/storage/secure_storage_service.dart';
 
@@ -12,6 +13,7 @@ class DioClient {
     required this.config,
     required this.storageService,
     Dio? customDio,
+    void Function()? onUnauthorized,
   }) : dio = customDio ?? Dio() {
     dio.options = BaseOptions(
       baseUrl: config.apiBaseUrl,
@@ -20,6 +22,8 @@ class DioClient {
       headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
+        // Lets the backend attribute traffic/latency to the mobile client.
+        'X-RegForge-Client': 'mobile/${AppConstants.appVersion}',
       },
       validateStatus: (status) => status != null && status >= 200 && status < 300,
       extra: {
@@ -30,7 +34,7 @@ class DioClient {
     dio.interceptors.addAll([
       AuthInterceptor(storageService),
       SafeLoggingInterceptor(),
-      ErrorInterceptor(),
+      ErrorInterceptor(onUnauthorized: onUnauthorized),
     ]);
   }
 

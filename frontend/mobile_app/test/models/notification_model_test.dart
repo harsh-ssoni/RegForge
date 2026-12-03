@@ -2,49 +2,62 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile_app/models/notification/app_notification_model.dart';
 
 void main() {
-  group('AppNotificationModel Tests', () {
-    test('Serializes to and from JSON correctly', () {
-      final now = DateTime.now();
-      final notification = AppNotificationModel(
-        id: 'notif-1',
-        title: 'RegForge Documentation Ready',
-        description: 'Documentation for medify_backend generated successfully.',
-        timestamp: now,
-        type: NotificationType.documentationReady,
-        projectId: 12,
-        projectName: 'Medify Backend',
-        repositoryName: 'Harsh-s7-hub/medify_backend',
-        versionId: 3,
-        isRead: false,
-      );
+  group('AppNotificationModel', () {
+    // Exact shape returned by GET /api/notifications (NotificationItem).
+    final serverJson = <String, dynamic>{
+      'id': 42,
+      'type': 'documentation_ready',
+      'title': 'Documentation ready: acme/api',
+      'body': 'Version v3 for commit a1b2c3d is ready. Tap to review and approve it.',
+      'project_id': 7,
+      'documentation_id': 2,
+      'version_id': 19,
+      'repository_name': 'acme/api',
+      'route': '/documentations/project/7/version/19',
+      'is_read': false,
+      'created_at': '2026-12-02T08:30:00Z',
+    };
 
-      final json = notification.toJson();
-      expect(json['id'], 'notif-1');
-      expect(json['type'], 'documentationReady');
-      expect(json['project_id'], 12);
-      expect(json['is_read'], isFalse);
-
-      final deserialized = AppNotificationModel.fromJson(json);
-      expect(deserialized.id, 'notif-1');
-      expect(deserialized.title, 'RegForge Documentation Ready');
-      expect(deserialized.type, NotificationType.documentationReady);
-      expect(deserialized.versionId, 3);
+    test('parses the backend feed item', () {
+      final n = AppNotificationModel.fromJson(serverJson);
+      expect(n.id, 42);
+      expect(n.type, NotificationType.documentationReady);
+      expect(n.description, startsWith('Version v3'));
+      expect(n.projectId, 7);
+      expect(n.versionId, 19);
+      expect(n.repositoryName, 'acme/api');
+      expect(n.route, '/documentations/project/7/version/19');
+      expect(n.isRead, isFalse);
+      expect(n.timestamp.toUtc(), DateTime.utc(2026, 12, 2, 8, 30));
     });
 
-    test('copyWith updates fields while preserving unread flag', () {
-      final notification = AppNotificationModel(
-        id: 'notif-2',
-        title: 'GitHub Commit Pushed',
-        description: 'Commit abc1234 pushed to main.',
-        timestamp: DateTime.now(),
-        type: NotificationType.commitPushed,
-        isRead: false,
-      );
+    test('maps failure notifications', () {
+      final n = AppNotificationModel.fromJson({...serverJson, 'type': 'documentation_failed'});
+      expect(n.type, NotificationType.documentationFailed);
+    });
 
-      final readNotification = notification.copyWith(isRead: true);
-      expect(readNotification.isRead, isTrue);
-      expect(readNotification.id, 'notif-2');
-      expect(readNotification.type, NotificationType.commitPushed);
+    test('falls back to the Alerts tab for an unsafe route without ids', () {
+      final n = AppNotificationModel.fromJson({
+        ...serverJson,
+        'project_id': null,
+        'version_id': null,
+        'route': 'https://evil.example/phish',
+      });
+      expect(n.route, '/notifications');
+    });
+
+    test('round-trips through toJson', () {
+      final n = AppNotificationModel.fromJson(serverJson);
+      final again = AppNotificationModel.fromJson(n.toJson());
+      expect(again.id, n.id);
+      expect(again.route, n.route);
+      expect(again.type, n.type);
+    });
+
+    test('copyWith marks as read and preserves other fields', () {
+      final n = AppNotificationModel.fromJson(serverJson).copyWith(isRead: true);
+      expect(n.isRead, isTrue);
+      expect(n.versionId, 19);
     });
   });
 }

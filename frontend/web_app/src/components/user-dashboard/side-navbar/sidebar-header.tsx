@@ -37,9 +37,10 @@ export function SidebarHeader({
     <Link
       href="/"
       aria-label="RegForge home"
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#7547E8] text-white shadow-sm"
+      className="flex h-11 w-11 shrink-0 items-center justify-center"
     >
-      <GitBranch size={23} strokeWidth={2.2} />
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/logo.svg" alt="" className="h-11 w-11 object-contain" />
     </Link>
 
     {!collapsed && (

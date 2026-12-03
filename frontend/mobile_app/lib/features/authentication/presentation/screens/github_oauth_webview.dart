@@ -13,6 +13,7 @@ import 'package:mobile_app/shared/widgets/app_text_field.dart';
 import 'package:mobile_app/shared/widgets/status_badge.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:mobile_app/shared/widgets/regforge_logo.dart';
 
 class GitHubOAuthWebView extends ConsumerStatefulWidget {
   const GitHubOAuthWebView({super.key});
@@ -154,10 +155,13 @@ class _GitHubOAuthWebViewState extends ConsumerState<GitHubOAuthWebView> {
 
   Future<void> _onLaunchWebOAuth() async {
     final config = ref.read(appConfigProvider);
-    final oauthUri = Uri.parse('${config.apiBaseUrl}${ApiEndpoints.githubLogin}');
-    if (await canLaunchUrl(oauthUri)) {
-      await launchUrl(oauthUri, webOnlyWindowName: '_blank');
-    }
+    // Ask the backend to send the browser back to *this* app after GitHub
+    // (instead of the web dashboard), in the same tab. On reload the app
+    // finds the session cookie and signs in automatically.
+    final returnTo = '${Uri.base.origin}/';
+    final oauthUri = Uri.parse('${config.apiBaseUrl}${ApiEndpoints.githubLogin}')
+        .replace(queryParameters: {'redirect_to': returnTo});
+    await launchUrl(oauthUri, webOnlyWindowName: '_self');
   }
 
   Future<void> _onCheckBackendSession() async {
@@ -182,17 +186,6 @@ class _GitHubOAuthWebViewState extends ConsumerState<GitHubOAuthWebView> {
 
     setState(() => _isConnecting = true);
     final success = await ref.read(authProvider.notifier).handleSessionAcquired(token);
-    if (mounted) {
-      setState(() => _isConnecting = false);
-      if (success) {
-        context.pop(true);
-      }
-    }
-  }
-
-  Future<void> _onConnectDemoSession() async {
-    setState(() => _isConnecting = true);
-    final success = await ref.read(authProvider.notifier).loginWithDemoSession();
     if (mounted) {
       setState(() => _isConnecting = false);
       if (success) {
@@ -232,18 +225,7 @@ class _GitHubOAuthWebViewState extends ConsumerState<GitHubOAuthWebView> {
                   children: [
                     Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppColors.primaryPurple,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: const Icon(
-                            Icons.auto_awesome,
-                            color: Colors.white,
-                            size: 28,
-                          ),
-                        ),
+                        const RegForgeLogo(size: 52),
                         const SizedBox(width: 16),
                         Expanded(
                           child: Column(
@@ -285,12 +267,12 @@ class _GitHubOAuthWebViewState extends ConsumerState<GitHubOAuthWebView> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Opens ${config.apiBaseUrl}${ApiEndpoints.githubLogin} in a secure tab.',
+                      'Continues on GitHub, then returns here signed in.',
                       style: AppTypography.bodySmall,
                     ),
                     const SizedBox(height: 12),
                     AppButton(
-                      label: 'Authorize with GitHub (Opens Tab)',
+                      label: 'Continue with GitHub',
                       icon: const Icon(Icons.open_in_new_rounded, size: 18),
                       onPressed: _onLaunchWebOAuth,
                       variant: AppButtonVariant.primary,
@@ -332,21 +314,6 @@ class _GitHubOAuthWebViewState extends ConsumerState<GitHubOAuthWebView> {
                       isLoading: _isConnecting,
                       variant: AppButtonVariant.outline,
                       width: double.infinity,
-                    ),
-
-                    const SizedBox(height: 24),
-                    const Divider(color: AppColors.border),
-                    const SizedBox(height: 16),
-
-                    Center(
-                      child: TextButton.icon(
-                        onPressed: _isConnecting ? null : _onConnectDemoSession,
-                        icon: const Icon(Icons.developer_mode_rounded, size: 18),
-                        label: const Text('Enter in Local Development Mode'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: AppColors.primaryPurple,
-                        ),
-                      ),
                     ),
                   ],
                 ),

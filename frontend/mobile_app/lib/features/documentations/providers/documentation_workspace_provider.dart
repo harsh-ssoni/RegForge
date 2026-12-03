@@ -1,12 +1,13 @@
 import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:mobile_app/config/app_constants.dart';
+import 'package:mobile_app/core/errors/exceptions.dart';
 import 'package:mobile_app/features/documentations/providers/documentation_catalog_provider.dart';
 import 'package:mobile_app/features/notifications/providers/notifications_provider.dart';
 import 'package:mobile_app/models/documentation/documentation_models.dart';
-import 'package:mobile_app/models/notification/app_notification_model.dart';
 import 'package:mobile_app/services/api/documentation_api_service.dart';
-import 'package:mobile_app/services/notifications/local_notification_service.dart';
 
 class DocumentationWorkspaceState {
   final int projectId;
@@ -78,7 +79,6 @@ class DocumentationWorkspaceState {
 
 class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspaceState> {
   final DocumentationApiService _apiService;
-  final LocalNotificationService _localNotifications;
   final NotificationsNotifier _notificationsNotifier;
 
   Timer? _pollingTimer;
@@ -88,10 +88,8 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
     required int projectId,
     required int versionId,
     required DocumentationApiService apiService,
-    required LocalNotificationService localNotifications,
     required NotificationsNotifier notificationsNotifier,
   })  : _apiService = apiService,
-        _localNotifications = localNotifications,
         _notificationsNotifier = notificationsNotifier,
         super(DocumentationWorkspaceState(projectId: projectId, versionId: versionId)) {
     load();
@@ -111,6 +109,10 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
   }
 
   Future<void> load() async {
+    if (state.projectId <= 0 || state.versionId <= 0) {
+      state = state.copyWith(isLoading: false, error: 'This documentation link is invalid.');
+      return;
+    }
     state = state.copyWith(isLoading: true, error: null);
     try {
       final results = await Future.wait([
@@ -126,6 +128,7 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
         allVersions: allVersions,
         editedContent: version.content ?? version.aiGeneratedContent ?? '',
         isLoading: false,
+        progressStage: _stageFor(version),
       );
 
       if (version.isInProgress) {
@@ -141,22 +144,38 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
     }
   }
 
+  /// Progress shown in the 5-step card, derived only from backend state:
+  /// queued -> step 1 (waiting for the worker), generating -> step 3
+  /// (snapshot, retrieval and LLM run inside one worker task), done -> 5.
+  static int _stageFor(DocumentationVersionModel v) {
+    if (v.isQueued) return 1;
+    if (v.isGenerating) {
+      // Real step reported by the worker (falls back to the middle step).
+      switch (v.stage) {
+        case 'snapshot':
+          return 2;
+        case 'indexing':
+        case 'retrieval':
+          return 3;
+        case 'writing':
+          return 4;
+        default:
+          return 3;
+      }
+    }
+    return 5;
+  }
+
   void _startPolling() {
     _stopTimers();
 
     state = state.copyWith(isPolling: true);
 
-    // Elapsed timer (every 1s)
+    // Elapsed-time display only; it does not drive the progress stage.
     _secondTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
-      final nextElapsed = state.elapsedSeconds + 1;
-      int stage = 1;
-      if (nextElapsed > 3) stage = 2;
-      if (nextElapsed > 8) stage = 3;
-      if (nextElapsed > 15) stage = 4;
-      state = state.copyWith(elapsedSeconds: nextElapsed, progressStage: stage);
+      state = state.copyWith(elapsedSeconds: state.elapsedSeconds + 1);
     });
 
-    // API Poll timer (every 4s per AppConstants)
     _pollingTimer = Timer.periodic(AppConstants.documentationPollingInterval, (timer) async {
       try {
         final version = await _apiService.getVersion(state.projectId, state.versionId);
@@ -168,35 +187,19 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
             version: version,
             editedContent: version.content ?? version.aiGeneratedContent ?? '',
             isPolling: false,
-            progressStage: 5,
+            progressStage: _stageFor(version),
           );
-
-          // Dispatch Local Notification and In-App Alert on Ready
-          if (version.isReady) {
-            _localNotifications.showDocumentationReadyNotification(
-              repositoryName: 'Repository',
-              commitSha: version.sourceCommitSha,
-              projectId: state.projectId,
-              versionId: state.versionId,
-            );
-
-            _notificationsNotifier.addNotification(
-              AppNotificationModel(
-                id: 'doc_ready_${state.versionId}',
-                title: 'RegForge Documentation Ready',
-                description: 'Documentation (v${version.versionNumber}) generated successfully for commit ${version.sourceCommitSha.substring(0, 7)}.',
-                timestamp: DateTime.now(),
-                type: NotificationType.documentationReady,
-                projectId: state.projectId,
-                versionId: state.versionId,
-              ),
-            );
-          }
+          // The backend records + pushes the ready/failed notification;
+          // refresh the feed so the Alerts badge updates immediately.
+          _notificationsNotifier.load(silent: true);
+          _apiService.listVersions(state.projectId).then((all) {
+            if (mounted) state = state.copyWith(allVersions: all);
+          }).catchError((_) {});
         } else {
-          state = state.copyWith(version: version);
+          state = state.copyWith(version: version, progressStage: _stageFor(version));
         }
       } catch (e) {
-        // Suppress transient network hiccups during polling
+        // Transient network errors during polling are retried next tick.
       }
     });
   }
@@ -254,24 +257,11 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
         isCommitting: false,
       );
 
-      // Record in-app notification
-      _notificationsNotifier.addNotification(
-        AppNotificationModel(
-          id: 'commit_${commitResult.commitSha}',
-          title: 'Documentation Pushed to GitHub',
-          description: 'Committed ${commitResult.filePath} to branch ${commitResult.branch} (commit ${commitResult.commitSha.substring(0, 7)}).',
-          timestamp: DateTime.now(),
-          type: NotificationType.commitPushed,
-          projectId: state.projectId,
-          versionId: state.versionId,
-        ),
-      );
-
       return true;
     } catch (e) {
       state = state.copyWith(
         isCommitting: false,
-        error: 'Commit failed: $e',
+        error: _appException(e)?.message ?? 'Commit failed: $e',
       );
       return false;
     }
@@ -281,30 +271,49 @@ class DocumentationWorkspaceNotifier extends StateNotifier<DocumentationWorkspac
     state = state.copyWith(isLoading: true, error: null);
     try {
       final genResponse = await _apiService.generateDocumentation(state.projectId, analysisId);
-
-      // Switch to the new version created by backend
-      final newVersion = await _apiService.getVersion(state.projectId, genResponse.versionId);
-      final allVersions = await _apiService.listVersions(state.projectId);
-
-      state = state.copyWith(
-        versionId: genResponse.versionId,
-        version: newVersion,
-        allVersions: allVersions,
-        editedContent: '',
-        isLoading: false,
-        elapsedSeconds: 0,
-        progressStage: 1,
-      );
-
-      _startPolling();
+      await _switchToVersion(genResponse.versionId);
       return true;
     } catch (e) {
+      // 409: a generation for this analysis is already running (e.g. started
+      // from another screen or device). Open that one instead of failing.
+      if (_appException(e) is ConflictException) {
+        try {
+          final status = await _apiService.getStatus(state.projectId);
+          if (status.latestVersionId != null && status.isGenerating) {
+            await _switchToVersion(status.latestVersionId!);
+            return true;
+          }
+        } catch (_) {}
+      }
       state = state.copyWith(
         isLoading: false,
-        error: 'Failed to trigger regeneration: $e',
+        error: 'Could not start regeneration: ${_appException(e)?.message ?? e}',
       );
       return false;
     }
+  }
+
+  /// Shows [versionId] in this workspace and polls it while it's in progress.
+  Future<void> _switchToVersion(int versionId) async {
+    final newVersion = await _apiService.getVersion(state.projectId, versionId);
+    final allVersions = await _apiService.listVersions(state.projectId);
+    state = state.copyWith(
+      versionId: versionId,
+      version: newVersion,
+      allVersions: allVersions,
+      editedContent: newVersion.content ?? newVersion.aiGeneratedContent ?? '',
+      isLoading: false,
+      elapsedSeconds: 0,
+      progressStage: _stageFor(newVersion),
+    );
+    if (newVersion.isInProgress) _startPolling();
+  }
+
+  /// The typed error the Dio interceptor attaches, for clean messages.
+  static AppException? _appException(Object e) {
+    if (e is AppException) return e;
+    if (e is DioException && e.error is AppException) return e.error as AppException;
+    return null;
   }
 }
 
@@ -312,14 +321,12 @@ final documentationWorkspaceProvider = StateNotifierProvider.family<
     DocumentationWorkspaceNotifier, DocumentationWorkspaceState, ({int projectId, int versionId})>(
   (ref, params) {
     final apiService = ref.watch(documentationApiServiceProvider);
-    final localNotifications = ref.watch(localNotificationServiceProvider);
     final notificationsNotifier = ref.watch(notificationsProvider.notifier);
 
     return DocumentationWorkspaceNotifier(
       projectId: params.projectId,
       versionId: params.versionId,
       apiService: apiService,
-      localNotifications: localNotifications,
       notificationsNotifier: notificationsNotifier,
     );
   },

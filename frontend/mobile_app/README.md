@@ -1,139 +1,123 @@
-# RegForge Mobile Application
+# RegForge Mobile
 
-The official Flutter mobile application for **RegForge**, an AI-powered DevOps and repository-intelligence platform.
+The Flutter companion app for RegForge. It gets a push notification when
+documentation for one of your repositories finishes generating, even with the
+phone locked or the app closed, and opens that document when you tap it. You
+can then review, edit, approve and commit the documentation to GitHub, or
+regenerate it.
 
-RegForge Mobile connects directly to the existing RegForge FastAPI backend, sharing the same PostgreSQL database, GitHub App synchronization, Celery workers, and Ollama documentation generation pipelines.
+The app has no documentation pipeline of its own. Everything it shows comes
+from the same FastAPI backend and Supabase PostgreSQL records that the web
+dashboard uses.
 
----
+## Features
 
-## 1. Technology Stack
+| Area | What it does | Backend API |
+|---|---|---|
+| Sign-in | GitHub OAuth in an in-app WebView; session kept in Android Keystore / iOS Keychain; expired sessions return you to sign-in | `/api/auth/github/*`, `/api/users/me` |
+| Dashboard | Activity, running jobs, Ollama status | `/api/overview/telemetry` |
+| Projects | Projects and connected repositories, run analysis, **generate / regenerate documentation**, open latest docs, stale-docs alert | `/api/projects/*`, `/api/github/repositories` |
+| Docs | Catalog, rendered Markdown, version history, live generation status, edit, **approve & commit to GitHub**, retry failed runs | `/api/documentation/*`, `/api/projects/{id}/documentation/*` |
+| Alerts | Server-side notification feed with read state; push notifications with deep links | `/api/notifications*` |
+| System Health | Status of API, worker, PostgreSQL, Redis, Qdrant, Neo4j and Ollama; job and error stats | `/api/monitoring/status` |
 
-| Layer | Technology |
-|---|---|
-| **Framework** | Flutter 3.47+ / Dart 3.14+ |
-| **State Management** | Riverpod (`flutter_riverpod`) |
-| **Routing** | GoRouter (`go_router`) with `StatefulShellRoute` |
-| **Networking** | Dio (`dio`) with custom cookie & error interceptors |
-| **Secure Storage** | `flutter_secure_storage` (Hardware encrypted Keystore / Keychain) |
-| **Configuration** | `flutter_dotenv` (.env environment loading) |
-| **Markdown Rendering** | `flutter_markdown` with code blocks and link handling |
-| **Local Notifications** | `flutter_local_notifications` |
-| **Authentication** | In-app OAuth Webview (`webview_flutter`) with session cookie extraction |
-| **External Navigation** | `url_launcher` |
-
----
-
-## 2. Directory Structure
+## How a notification reaches the phone
 
 ```
-frontend/mobile_app/
-├── lib/
-│   ├── main.dart                                   # App entry point & ProviderScope
-│   │
-│   ├── config/
-│   │   ├── env/app_env.dart                        # Environment loader (.env)
-│   │   ├── app_config.dart                         # Runtime app config (Base URLs, timeouts)
-│   │   └── app_constants.dart                      # Session cookies, timeouts, storage keys
-│   │
-│   ├── core/
-│   │   ├── errors/                                 # Typed exceptions & failure mappings
-│   │   ├── network/                                # DioClient, ApiEndpoints, Interceptors
-│   │   ├── theme/                                  # AppColors, AppTypography, AppTheme
-│   │   └── utils/                                  # DateFormatter, TextUtils (SHA, word count)
-│   │
-│   ├── models/
-│   │   ├── auth/user_model.dart                    # User profile mapping /api/users/me
-│   │   ├── documentation/documentation_models.dart # Version, Catalog, Commit, Generation models
-│   │   ├── documentation/documentation_status_model.dart # Stale & divergence tracking
-│   │   ├── notification/app_notification_model.dart# Typed notifications
-│   │   ├── overview/telemetry_model.dart           # KPIs & recent activities
-│   │   ├── project/project_model.dart              # RegForge projects
-│   │   ├── project/analysis_model.dart             # AST & code analysis metrics
-│   │   └── repository/repository_model.dart        # Synced GitHub repositories
-│   │
-│   ├── services/
-│   │   ├── api/                                    # Documentation, Project, Overview, GitHub APIs
-│   │   ├── auth/auth_service.dart                  # Session management & user profile
-│   │   ├── notifications/                          # LocalNotificationService & Storage
-│   │   └── storage/secure_storage_service.dart     # Hardware encrypted storage
-│   │
-│   ├── features/
-│   │   ├── splash/                                 # Startup session verification
-│   │   ├── authentication/                         # Login screen & GitHub OAuth webview
-│   │   ├── dashboard/                              # 2x2 KPI grid & Recent activities
-│   │   ├── projects/                               # Project listing, search & details
-│   │   ├── documentations/                         # Catalog, Workspace, Editor, Commit Dialog
-│   │   ├── notifications/                          # Notification center & unread filtering
-│   │   └── profile/                                # User identity, settings & sign out
-│   │
-│   ├── shared/
-│   │   ├── layouts/scaffold_with_nav_bar.dart      # 5-tab bottom navigation with live badge
-│   │   └── widgets/                                # AppButton, StatusBadge, MarkdownViewer...
-│   │
-│   ├── router/
-│   │   ├── app_router.dart                         # GoRouter configuration
-│   │   └── route_guards.dart                       # Session protection
-│   │
-│   └── providers/app_providers.dart                # Core Riverpod providers
-│
-├── test/                                           # Unit & integration test suites
-├── .env.example                                    # Environment template
-└── pubspec.yaml                                    # Dependencies
+Celery worker finishes a job
+  └─ notify_documentation_result()  (backend/app/notifications/service.py)
+       ├─ inserts user_notifications row (unique dedupe_key: one per version+outcome)
+       └─ FCM send to the user's registered devices (high priority, channel regforge_documentation)
+            ├─ app killed / background / phone locked → Android shows it
+            │     tap → getInitialMessage / onMessageOpenedApp
+            └─ app in foreground → shown via flutter_local_notifications
+                  tap → onDidReceiveNotificationResponse
+  └─ all taps → DeepLinks.fromData() validates the route
+               → pendingDeepLinkProvider → opened once signed in
+               → /documentations/project/{projectId}/version/{versionId}
 ```
 
----
+If push isn't configured, or the phone was offline, the notification still
+appears in the Alerts tab. The feed is stored server-side.
 
-## 3. Quick Start & Setup
+## Run it
 
-### Prerequisites
-1. Flutter SDK (`3.47.0` or later)
-2. Running RegForge FastAPI Backend (`http://127.0.0.1:8001`)
+Requires Flutter ≥ 3.47 (Dart 3.14).
 
-### Step 1: Install Dependencies
-Open a developer terminal and run:
 ```powershell
-cd D:\ReqForge\frontend\mobile_app
+cd frontend\mobile_app
 flutter pub get
+copy env_profiles\emulator.example.json env_profiles\emulator.json
+flutter run --dart-define-from-file=env_profiles/emulator.json
 ```
 
-### Step 2: Configure Environment
-Copy `.env.example` to `.env`:
+Environment profiles (`env_profiles/*.json`, gitignored; copy from `*.example.json`):
+
+| Profile | `API_BASE_URL` | Use |
+|---|---|---|
+| `emulator.json` | `http://10.0.2.2:8001` | Android emulator; 10.0.2.2 is the host machine |
+| `device.json` | your ngrok HTTPS URL, or `http://<LAN-IP>:8001` | Physical phone |
+| `production.json` | your HTTPS API | Release builds |
+
+Without a profile the app falls back to `10.0.2.2:8001` on Android and
+`127.0.0.1:8001` elsewhere.
+
+### Signing in from a physical phone
+
+GitHub OAuth redirects to `GITHUB_OAUTH_REDIRECT_URI`, and the phone must be
+able to reach that address. For the demo, expose the backend with ngrok and use
+the same URL everywhere:
+
 ```powershell
-Copy-Item .env.example .env
+ngrok http 8001
+# backend/.env:   GITHUB_OAUTH_REDIRECT_URI=https://<id>.ngrok-free.app/api/auth/github/callback
+# GitHub OAuth App settings: the same callback URL
+# env_profiles/device.json: "API_BASE_URL": "https://<id>.ngrok-free.app"
 ```
 
-Default hosts configured in `.env`:
-- **Android Emulator:** `http://10.0.2.2:8001` (AppEnv automatically handles this resolution)
-- **Windows / Web / iOS Simulator:** `http://127.0.0.1:8001`
-- **Physical Device on LAN:** Set `API_BASE_URL=http://<YOUR_LAN_IP>:8001`
+The GitHub App webhook URL can use the same tunnel:
+`https://<id>.ngrok-free.app/api/webhooks/github`.
 
-### Step 3: Run the Application
+## Push notifications (Firebase Cloud Messaging)
+
+Push needs a Firebase project. Without one the app still builds and runs. The
+Profile screen shows "Push Notifications: Unavailable" and alerts appear only
+in the Alerts tab.
+
+1. Create a project at https://console.firebase.google.com.
+2. **Add an Android app** with package name `com.regforge.mobile` and download
+   `google-services.json` to `frontend/mobile_app/android/app/` (gitignored).
+   The Gradle build applies the Google Services plugin automatically once the
+   file exists.
+3. **Backend credentials**: Project settings → Service accounts → *Generate new
+   private key*. Save it as `backend/secrets/firebase-service-account.json` and
+   set `FIREBASE_CREDENTIALS_PATH=secrets/firebase-service-account.json` in
+   `backend/.env`. Restart the backend and worker.
+4. Run the app, sign in, and allow notifications when Android 13+ asks.
+   Profile → Push Notifications should read **On**.
+
+iOS also needs an APNs key uploaded to Firebase and
+`ios/Runner/GoogleService-Info.plist`. iOS was not built or tested here.
+
+## Tests
+
 ```powershell
-# For Android
-flutter run -d android
-
-# For Windows Desktop
-flutter run -d windows
-```
-
-### Step 4: Run Tests
-```powershell
+flutter analyze
 flutter test
 ```
 
----
+Unit tests cover the models (aligned with the real backend payloads),
+deep-link validation, notification payload decoding, the Dio auth and error
+interceptors, the auth state machine (including session expiry and push hooks),
+and splash/login smoke tests.
 
-## 4. Key Architectural Highlights
+## Manual end-to-end check
 
-### GitHub OAuth & Cookie Bridging
-FastAPI manages sessions via an `HttpOnly` cookie (`regforge_session`). On mobile, the app opens `/api/auth/github/login` inside an in-app webview (`webview_flutter`), handles the CSRF `github_oauth_state` cookie, intercepts the final 302 navigation settling on `http://localhost:3000/{username}`, extracts `regforge_session` via `WebViewCookieManager`, stores it in `FlutterSecureStorage`, and injects `Cookie: regforge_session=<id>` into all subsequent Dio requests.
-
-### Real-Time AI Documentation Generation
-The workspace features a live 5-stage progress indicator:
-1. *Task Queued*
-2. *Repository Snapshot*
-3. *RAG & Graph Indexing*
-4. *Ollama AI Writer (`qwen2.5-coder:7b`)*
-5. *Markdown Assembly & Persistence*
-
-With a live elapsed stopwatch timer, 4-second polling during synthesis, and local system notification dispatch upon completion.
+1. Start the stack (`podman compose up -d`, see `docs/PODMAN.md`) and ngrok.
+2. Install on the phone: `flutter run --release --dart-define-from-file=env_profiles/device.json`.
+3. Sign in, open a project → **Run Analysis** → **Generate documentation**.
+4. Lock the phone. When the worker finishes, a "Documentation ready" notification
+   appears on the lock screen.
+5. Tap it, unlock, and the app opens on that document version.
+6. Repeat with the app swiped away (killed) and in the foreground.
+7. **Approve & Commit** pushes the README to the repository.

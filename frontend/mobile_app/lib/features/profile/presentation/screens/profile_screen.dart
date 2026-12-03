@@ -7,6 +7,7 @@ import 'package:mobile_app/core/theme/app_typography.dart';
 import 'package:mobile_app/features/authentication/providers/auth_provider.dart';
 import 'package:mobile_app/models/auth/user_model.dart';
 import 'package:mobile_app/providers/app_providers.dart';
+import 'package:mobile_app/services/notifications/push_notification_service.dart';
 import 'package:mobile_app/shared/widgets/app_button.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -179,6 +180,19 @@ class ProfileScreen extends ConsumerWidget {
                       title: 'Environment',
                       subtitle: config.environment.toUpperCase(),
                     ),
+                    const Divider(height: 1),
+                    _buildSettingsTile(
+                      icon: Icons.notifications_active_outlined,
+                      title: 'Push Notifications',
+                      subtitle: _pushStatusLabel(ref.watch(pushStatusProvider)),
+                    ),
+                    const Divider(height: 1),
+                    _buildSettingsTile(
+                      icon: Icons.monitor_heart_outlined,
+                      title: 'System Health',
+                      subtitle: 'API, worker, databases and Ollama status',
+                      onTap: () => context.push('/profile/system-health'),
+                    ),
                   ],
                 ),
               ),
@@ -196,7 +210,7 @@ class ProfileScreen extends ConsumerWidget {
               const SizedBox(height: 24),
               Center(
                 child: Text(
-                  '${AppConstants.appName} Mobile • Version 1.0.1',
+                  '${AppConstants.appName} Mobile • Version ${AppConstants.appVersion}',
                   style: AppTypography.caption,
                 ),
               ),
@@ -207,12 +221,30 @@ class ProfileScreen extends ConsumerWidget {
     );
   }
 
+  String _pushStatusLabel(PushStatus status) {
+    switch (status) {
+      case PushStatus.enabled:
+        return 'On: alerts arrive even when the phone is locked';
+      case PushStatus.serverPushDisabled:
+        return 'Device registered; server has no Firebase credentials yet';
+      case PushStatus.permissionDenied:
+        return 'Blocked: allow notifications in Android settings';
+      case PushStatus.notConfigured:
+        return 'Unavailable: this build has no Firebase configuration';
+      case PushStatus.unsupported:
+        return 'Not supported on this platform';
+      case PushStatus.idle:
+        return 'Registering...';
+    }
+  }
+
   Widget _buildSettingsTile({
     required IconData icon,
     required String title,
     required String subtitle,
+    VoidCallback? onTap,
   }) {
-    return Padding(
+    final tile = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(
         children: [
@@ -227,6 +259,19 @@ class ProfileScreen extends ConsumerWidget {
                 Text(subtitle, style: AppTypography.bodySmall.copyWith(fontSize: 12)),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return tile;
+    return InkWell(
+      onTap: onTap,
+      child: Row(
+        children: [
+          Expanded(child: tile),
+          const Padding(
+            padding: EdgeInsets.only(right: 12),
+            child: Icon(Icons.chevron_right_rounded, color: AppColors.textMuted),
           ),
         ],
       ),

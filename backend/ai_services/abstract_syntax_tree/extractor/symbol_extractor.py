@@ -65,7 +65,9 @@ def extract_symbols(file_ast: FileAST) -> list[Symbol]:
             "function_declaration",
             "method_definition",
             "method_declaration",
+            "constructor_declaration",
             "arrow_function",
+            "function_expression",
         }:
             name = _extract_node_name(node)
 

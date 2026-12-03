@@ -24,8 +24,9 @@ build/
 .env
 .env.*
 
-# Keep an example file
+# Keep example files
 !.env.example
+!**/.env.example
 
 
 # =========================
@@ -73,7 +74,10 @@ __pycache__/
 
 .venv/
 venv/
-env/
+# Python virtualenv named "env" at a project root only. A bare "env/" also
+# matched frontend/mobile_app/lib/config/env/ and kept app_env.dart out of git.
+/env/
+/backend/env/
 
 .pytest_cache/
 .mypy_cache/
@@ -136,3 +140,15 @@ embeddings/
 
 secrets/
 credentials/
+
+# =========================
+# Firebase / mobile signing
+# =========================
+
+# Generated per Firebase project; contains project identifiers. Add locally.
+frontend/mobile_app/android/app/google-services.json
+frontend/mobile_app/ios/Runner/GoogleService-Info.plist
+frontend/mobile_app/lib/firebase_options.dart
+*.jks
+*.keystore
+key.properties

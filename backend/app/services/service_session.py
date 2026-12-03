@@ -90,7 +90,12 @@ def get_current_user(db: Session, request: Request) -> User:
         )
 
     
-    if session.expires_at <= datetime.now(timezone.utc):
+    expires_at = session.expires_at
+    if expires_at.tzinfo is None:
+        # Column is timezone-aware in PostgreSQL; some drivers return naive UTC.
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+
+    if expires_at <= datetime.now(timezone.utc):
         db.delete(session)
         db.commit()
 

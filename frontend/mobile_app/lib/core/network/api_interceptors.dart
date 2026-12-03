@@ -87,6 +87,12 @@ class SafeLoggingInterceptor extends Interceptor {
 }
 
 class ErrorInterceptor extends Interceptor {
+  /// Invoked when an authenticated request is rejected with 401, i.e. the
+  /// stored session expired or was revoked server-side.
+  final void Function()? onUnauthorized;
+
+  ErrorInterceptor({this.onUnauthorized});
+
   @override
   void onError(DioException err, ErrorInterceptorHandler handler) {
     final response = err.response;
@@ -118,6 +124,8 @@ class ErrorInterceptor extends Interceptor {
     switch (statusCode) {
       case 401:
         appException = UnauthorizedException(message: message, statusCode: 401);
+        final path = err.requestOptions.path;
+        if (!path.contains('/api/auth/')) onUnauthorized?.call();
         break;
       case 404:
         appException = NotFoundException(message: message, statusCode: 404);

@@ -37,11 +37,11 @@ async def backfill_repository_activity(
     if not installation:
         return None
 
-    token_data = await generate_installation_token(
+    # generate_installation_token() returns the token string itself
+    # (it already unwraps GitHub's {"token": ...} response).
+    access_token = await generate_installation_token(
         installation.installation_id
     )
-
-    access_token = token_data.get("token")
 
     if not access_token:
         raise ValueError(

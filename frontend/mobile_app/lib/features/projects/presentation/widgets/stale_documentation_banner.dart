@@ -8,10 +8,15 @@ class StaleDocumentationBanner extends StatelessWidget {
   final DocumentationStatusModel status;
   final VoidCallback onUpdateDocumentation;
 
+  /// True while analysis/generation is in progress: the button shows a
+  /// spinner and ignores taps (a second tap used to queue a duplicate).
+  final bool isBusy;
+
   const StaleDocumentationBanner({
     super.key,
     required this.status,
     required this.onUpdateDocumentation,
+    this.isBusy = false,
   });
 
   @override
@@ -40,28 +45,11 @@ class StaleDocumentationBanner extends StatelessWidget {
                 ),
               ),
               const Spacer(),
-              if (status.divergenceCommitsCount > 0)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppColors.warningBorder),
-                  ),
-                  child: Text(
-                    '+${status.divergenceCommitsCount} commits',
-                    style: AppTypography.caption.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.warning,
-                      fontSize: 10,
-                    ),
-                  ),
-                ),
             ],
           ),
           const SizedBox(height: 8),
           Text(
-            'New codebase commits have landed on main since active version v${status.activeVersionNumber ?? 1} (commit ${TextUtils.shortSha(status.docCommitSha)}).',
+            'The repository moved to ${TextUtils.shortSha(status.currentCommitSha)} since v${status.versionNumber ?? 1} was generated from ${TextUtils.shortSha(status.sourceCommitSha)}.',
             style: AppTypography.bodySmall.copyWith(fontSize: 12),
           ),
           const SizedBox(height: 12),
@@ -73,10 +61,10 @@ class StaleDocumentationBanner extends StatelessWidget {
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 8),
               ),
-              onPressed: onUpdateDocumentation,
+              onPressed: isBusy ? null : onUpdateDocumentation,
               icon: const Icon(Icons.sync_rounded, size: 16),
               label: Text(
-                'Update Stale Document (v${(status.activeVersionNumber ?? 0) + 1})',
+                'Analyze & Regenerate (v${(status.versionNumber ?? 0) + 1})',
                 style: AppTypography.labelMedium.copyWith(color: Colors.white),
               ),
             ),

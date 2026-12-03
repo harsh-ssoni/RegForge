@@ -29,8 +29,14 @@ class _DocumentationCatalogScreenState extends ConsumerState<DocumentationCatalo
   }
 
   void _openWorkspace(DocumentationCatalogItem item) {
-    final latestVersionId = item.latestVersion?.id ?? 0;
-    context.push('/documentations/project/${item.projectId}/version/$latestVersionId');
+    final latest = item.latestVersion;
+    if (latest == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This project has no documentation versions yet.')),
+      );
+      return;
+    }
+    context.push('/documentations/project/${item.projectId}/version/${latest.id}');
   }
 
   @override

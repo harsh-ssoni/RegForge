@@ -16,15 +16,9 @@ class NotificationItemTile extends StatelessWidget {
   });
 
   void _onTap(BuildContext context) {
-    onMarkAsRead();
-
-    if (notification.projectId != null && notification.versionId != null) {
-      context.push('/documentations/project/${notification.projectId}/version/${notification.versionId}');
-    } else if (notification.projectId != null) {
-      context.push('/projects/${notification.projectId}');
-    } else {
-      context.go('/documentations');
-    }
+    if (!notification.isRead) onMarkAsRead();
+    // The route is validated when the model is parsed (DeepLinks.fromData).
+    context.push(notification.route);
   }
 
   @override
@@ -37,29 +31,14 @@ class NotificationItemTile extends StatelessWidget {
       case NotificationType.documentationReady:
         iconBg = AppColors.lightPurpleBg;
         iconFg = AppColors.primaryPurple;
-        icon = Icons.auto_awesome;
-        break;
-      case NotificationType.commitPushed:
-        iconBg = AppColors.successBg;
-        iconFg = AppColors.success;
-        icon = Icons.commit_rounded;
-        break;
-      case NotificationType.documentationStale:
-        iconBg = AppColors.warningBg;
-        iconFg = AppColors.warning;
-        icon = Icons.warning_amber_rounded;
-        break;
-      case NotificationType.analysisComplete:
-        iconBg = AppColors.infoBg;
-        iconFg = AppColors.info;
-        icon = Icons.analytics_outlined;
+        icon = Icons.description_rounded;
         break;
       case NotificationType.documentationFailed:
         iconBg = AppColors.errorBg;
         iconFg = AppColors.error;
         icon = Icons.error_outline_rounded;
         break;
-      default:
+      case NotificationType.general:
         iconBg = AppColors.surfaceSubtle;
         iconFg = AppColors.textSecondary;
         icon = Icons.notifications_none_rounded;
@@ -70,7 +49,7 @@ class NotificationItemTile extends StatelessWidget {
         color: notification.isRead ? Colors.white : const Color(0xFFFAF8FF),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(
-          color: notification.isRead ? AppColors.border : AppColors.secondaryPurple.withOpacity(0.4),
+          color: notification.isRead ? AppColors.border : AppColors.secondaryPurple.withValues(alpha: 0.4),
         ),
       ),
       child: Material(

@@ -1,23 +1,23 @@
+import 'package:mobile_app/services/notifications/deep_link.dart';
+
 enum NotificationType {
   documentationReady,
-  documentationGenerating,
   documentationFailed,
-  documentationStale,
-  commitPushed,
-  analysisComplete,
   general,
 }
 
+/// A notification from `GET /api/notifications` (the server-side feed).
 class AppNotificationModel {
-  final String id;
+  final int id;
   final String title;
   final String description;
   final DateTime timestamp;
   final NotificationType type;
   final int? projectId;
-  final String? projectName;
-  final String? repositoryName;
+  final int? documentationId;
   final int? versionId;
+  final String? repositoryName;
+  final String route;
   final bool isRead;
 
   const AppNotificationModel({
@@ -27,84 +27,83 @@ class AppNotificationModel {
     required this.timestamp,
     required this.type,
     this.projectId,
-    this.projectName,
-    this.repositoryName,
+    this.documentationId,
     this.versionId,
+    this.repositoryName,
+    this.route = DeepLinks.fallback,
     this.isRead = false,
   });
 
-  AppNotificationModel copyWith({
-    String? id,
-    String? title,
-    String? description,
-    DateTime? timestamp,
-    NotificationType? type,
-    int? projectId,
-    String? projectName,
-    String? repositoryName,
-    int? versionId,
-    bool? isRead,
-  }) {
-    return AppNotificationModel(
-      id: id ?? this.id,
-      title: title ?? this.title,
-      description: description ?? this.description,
-      timestamp: timestamp ?? this.timestamp,
-      type: type ?? this.type,
-      projectId: projectId ?? this.projectId,
-      projectName: projectName ?? this.projectName,
-      repositoryName: repositoryName ?? this.repositoryName,
-      versionId: versionId ?? this.versionId,
-      isRead: isRead ?? this.isRead,
-    );
+  static NotificationType parseType(String? value) {
+    switch (value) {
+      case 'documentation_ready':
+        return NotificationType.documentationReady;
+      case 'documentation_failed':
+        return NotificationType.documentationFailed;
+      default:
+        return NotificationType.general;
+    }
+  }
+
+  static String typeToWire(NotificationType type) {
+    switch (type) {
+      case NotificationType.documentationReady:
+        return 'documentation_ready';
+      case NotificationType.documentationFailed:
+        return 'documentation_failed';
+      case NotificationType.general:
+        return 'general';
+    }
   }
 
   factory AppNotificationModel.fromJson(Map<String, dynamic> json) {
-    NotificationType parseType(String? val) {
-      switch (val) {
-        case 'documentationReady':
-          return NotificationType.documentationReady;
-        case 'documentationGenerating':
-          return NotificationType.documentationGenerating;
-        case 'documentationFailed':
-          return NotificationType.documentationFailed;
-        case 'documentationStale':
-          return NotificationType.documentationStale;
-        case 'commitPushed':
-          return NotificationType.commitPushed;
-        case 'analysisComplete':
-          return NotificationType.analysisComplete;
-        default:
-          return NotificationType.general;
-      }
-    }
-
+    int? asInt(dynamic v) => v is int ? v : int.tryParse('${v ?? ''}');
+    final projectId = asInt(json['project_id']);
+    final versionId = asInt(json['version_id']);
     return AppNotificationModel(
-      id: json['id'] as String? ?? '',
+      id: asInt(json['id']) ?? 0,
       title: json['title'] as String? ?? 'Notification',
-      description: json['description'] as String? ?? '',
-      timestamp: DateTime.tryParse(json['timestamp']?.toString() ?? '') ?? DateTime.now(),
+      description: json['body'] as String? ?? '',
+      timestamp: DateTime.tryParse(json['created_at']?.toString() ?? '')?.toLocal() ?? DateTime.now(),
       type: parseType(json['type'] as String?),
-      projectId: json['project_id'] as int?,
-      projectName: json['project_name'] as String?,
+      projectId: projectId,
+      documentationId: asInt(json['documentation_id']),
+      versionId: versionId,
       repositoryName: json['repository_name'] as String?,
-      versionId: json['version_id'] as int?,
+      route: DeepLinks.fromData({
+        'project_id': projectId,
+        'version_id': versionId,
+        'route': json['route'],
+      }),
       isRead: json['is_read'] as bool? ?? false,
     );
   }
 
-  Map<String, dynamic> toJson() {
-    return {
-      'id': id,
-      'title': title,
-      'description': description,
-      'timestamp': timestamp.toIso8601String(),
-      'type': type.name,
-      'project_id': projectId,
-      'project_name': projectName,
-      'repository_name': repositoryName,
-      'version_id': versionId,
-      'is_read': isRead,
-    };
-  }
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'body': description,
+        'created_at': timestamp.toUtc().toIso8601String(),
+        'type': typeToWire(type),
+        'project_id': projectId,
+        'documentation_id': documentationId,
+        'version_id': versionId,
+        'repository_name': repositoryName,
+        'route': route,
+        'is_read': isRead,
+      };
+
+  AppNotificationModel copyWith({bool? isRead}) => AppNotificationModel(
+        id: id,
+        title: title,
+        description: description,
+        timestamp: timestamp,
+        type: type,
+        projectId: projectId,
+        documentationId: documentationId,
+        versionId: versionId,
+        repositoryName: repositoryName,
+        route: route,
+        isRead: isRead ?? this.isRead,
+      );
 }

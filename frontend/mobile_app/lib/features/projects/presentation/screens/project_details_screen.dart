@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_app/core/theme/app_colors.dart';
 import 'package:mobile_app/core/theme/app_typography.dart';
 import 'package:mobile_app/core/utils/date_formatter.dart';
+import 'package:mobile_app/core/utils/text_utils.dart';
 import 'package:mobile_app/features/projects/presentation/widgets/analysis_summary_card.dart';
 import 'package:mobile_app/features/projects/presentation/widgets/stale_documentation_banner.dart';
 import 'package:mobile_app/features/projects/providers/project_details_provider.dart';
@@ -12,6 +13,7 @@ import 'package:mobile_app/features/projects/providers/projects_provider.dart';
 import 'package:mobile_app/shared/widgets/app_button.dart';
 import 'package:mobile_app/shared/widgets/error_view.dart';
 import 'package:mobile_app/shared/widgets/loading_indicator.dart';
+import 'package:mobile_app/shared/widgets/status_badge.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class ProjectDetailsScreen extends ConsumerWidget {
@@ -109,6 +111,112 @@ class ProjectDetailsScreen extends ConsumerWidget {
     }
   }
 
+  Future<void> _generate(BuildContext context, WidgetRef ref) async {
+    if (ref.read(projectDetailsProvider(projectId)).isGenerating) return;
+    final notifier = ref.read(projectDetailsProvider(projectId).notifier);
+    final response = await notifier.generateDocumentation();
+    if (!context.mounted) return;
+    if (response != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Generation queued. You will get a notification when it is ready.'),
+        ),
+      );
+      context.push('/documentations/project/$projectId/version/${response.versionId}');
+    } else {
+      final error = ref.read(projectDetailsProvider(projectId)).error;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error ?? 'Could not start documentation generation.')),
+      );
+    }
+  }
+
+  /// Stale docs: analyze the newest commit, then generate from it.
+  Future<void> _analyzeAndRegenerate(BuildContext context, WidgetRef ref) async {
+    final current = ref.read(projectDetailsProvider(projectId));
+    if (current.isAnalyzing || current.isGenerating) return; // ignore repeat taps
+    final notifier = ref.read(projectDetailsProvider(projectId).notifier);
+    final ok = await notifier.triggerAnalysis();
+    if (!context.mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(ref.read(projectDetailsProvider(projectId)).error ?? 'Analysis failed.')),
+      );
+      return;
+    }
+    await _generate(context, ref);
+  }
+
+  Widget _buildDocumentationCard(BuildContext context, WidgetRef ref, ProjectDetailsState state) {
+    final doc = state.docStatus;
+    final hasDocs = doc?.hasDocumentation ?? false;
+    final latestVersionId = doc?.latestVersionId;
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.description_outlined, size: 18, color: AppColors.primaryPurple),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  hasDocs ? 'Documentation v${doc!.versionNumber ?? 1}' : 'No documentation yet',
+                  style: AppTypography.labelMedium.copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              if (hasDocs) StatusBadge(status: doc!.isStale ? 'stale' : doc.status),
+            ],
+          ),
+          if (hasDocs && doc!.sourceCommitSha != null) ...[
+            const SizedBox(height: 6),
+            Text('Generated from commit ${TextUtils.shortSha(doc.sourceCommitSha)}', style: AppTypography.caption),
+          ],
+          if (!hasDocs) ...[
+            const SizedBox(height: 6),
+            const Text(
+              'Generate repository documentation from the latest analysis. It is stored in RegForge and shown here and on the web dashboard.',
+              style: AppTypography.bodySmall,
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (latestVersionId != null) ...[
+            AppButton(
+              label: doc!.isGenerating ? 'View generation progress' : 'Open latest documentation',
+              icon: const Icon(Icons.menu_book_rounded, size: 18, color: Colors.white),
+              width: double.infinity,
+              onPressed: () => context.push('/documentations/project/$projectId/version/$latestVersionId'),
+            ),
+            const SizedBox(height: 10),
+          ],
+          AppButton(
+            label: hasDocs ? 'Regenerate documentation' : 'Generate documentation',
+            variant: latestVersionId != null ? AppButtonVariant.secondary : AppButtonVariant.primary,
+            icon: Icon(
+              Icons.auto_awesome,
+              size: 18,
+              color: latestVersionId != null ? AppColors.primaryPurple : Colors.white,
+            ),
+            width: double.infinity,
+            isLoading: state.isGenerating,
+            onPressed: state.canGenerate ? () => _generate(context, ref) : null,
+          ),
+          if (state.generateBlockedReason != null) ...[
+            const SizedBox(height: 6),
+            Text(state.generateBlockedReason!, style: AppTypography.caption),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(projectDetailsProvider(projectId));
@@ -131,7 +239,7 @@ class ProjectDetailsScreen extends ConsumerWidget {
           onRefresh: () => ref.read(projectDetailsProvider(projectId).notifier).load(),
           child: state.isLoading
               ? const LoadingIndicator(message: 'Loading project intelligence...')
-              : state.error != null
+              : state.error != null && state.project == null
                   ? ErrorView(
                       message: state.error!,
                       onRetry: () => ref.read(projectDetailsProvider(projectId).notifier).load(),
@@ -197,13 +305,23 @@ class ProjectDetailsScreen extends ConsumerWidget {
                         ),
 
                         // Stale Documentation Alert Banner
-                        if (state.docStatus != null && state.docStatus!.isStale) ...[
+                        // Hidden while a generation is queued/running; it comes back only
+                        // when a new commit makes the documentation stale again.
+                        if (state.docStatus != null &&
+                            state.docStatus!.isStale &&
+                            !state.docStatus!.isGenerating) ...[
                           const SizedBox(height: 16),
                           StaleDocumentationBanner(
                             status: state.docStatus!,
-                            onUpdateDocumentation: () => context.go('/documentations'),
+                            onUpdateDocumentation: () => _analyzeAndRegenerate(context, ref),
+                            isBusy: state.isAnalyzing || state.isGenerating,
                           ),
                         ],
+
+                        const SizedBox(height: 24),
+                        const Text('Documentation', style: AppTypography.h4),
+                        const SizedBox(height: 10),
+                        _buildDocumentationCard(context, ref, state),
 
                         const SizedBox(height: 24),
                         const Text('Latest Codebase Analysis', style: AppTypography.h4),
@@ -244,7 +362,7 @@ class ProjectDetailsScreen extends ConsumerWidget {
                                 label: 'Run Analysis',
                                 icon: const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.white),
                                 isLoading: state.isAnalyzing,
-                                onPressed: () async {
+                                onPressed: state.isAnalyzing ? null : () async {
                                   final success = await ref
                                       .read(projectDetailsProvider(projectId).notifier)
                                       .triggerAnalysis();
@@ -253,8 +371,8 @@ class ProjectDetailsScreen extends ConsumerWidget {
                                       SnackBar(
                                         content: Text(
                                           success
-                                              ? 'Repository analysis started!'
-                                              : 'Failed to start analysis.',
+                                              ? 'Analysis completed for the latest commit.'
+                                              : (ref.read(projectDetailsProvider(projectId)).error ?? 'Analysis failed.'),
                                         ),
                                       ),
                                     );

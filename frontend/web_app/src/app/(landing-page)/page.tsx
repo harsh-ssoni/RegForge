@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { BackgroundEffects } from "@/components/landing/background-effects";
 import { HeroBackground } from "@/components/landing/hero-background";
 import { HeroSection } from "@/components/landing/hero-section";
+import { serverApiUrl } from "@/lib/server-api-url";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ export default async function HomePage() {
 
   if (sessionCookie?.value) {
     try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      const apiUrl = serverApiUrl();
 
       if (!apiUrl) {
         throw new Error("NEXT_PUBLIC_API_URL is not configured.");

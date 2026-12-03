@@ -12,6 +12,15 @@ DOCUMENTATION_QUERIES = (
 )
 
 
+# Prompt budget. On CPU the model reads ~12 tokens/s, so every token of
+# context costs time; these limits keep the whole prompt (~3-4k tokens) inside
+# the context window so nothing is silently truncated.
+MAX_GRAPH_FILES = 80
+MAX_SYMBOLS_PER_FILE = 8
+MAX_CHUNKS = 8
+MAX_CHUNK_CHARS = 1200
+
+
 class DocumentationContextBuilder:
     """Builds bounded, source-attributed evidence for a documentation prompt."""
 
@@ -27,12 +36,17 @@ class DocumentationContextBuilder:
         WHERE file.project_id = $project_id
         OPTIONAL MATCH (file)-[:DEFINES_CLASS|DEFINES_FUNCTION]->(symbol)
         RETURN file.path AS path, file.language AS language,
-               collect(DISTINCT symbol.name)[0..20] AS symbols
+               collect(DISTINCT symbol.name)[0..$max_symbols] AS symbols
         ORDER BY path
-        LIMIT 250
+        LIMIT $max_files
         """
         with get_neo4j_client() as neo4j:
-            return neo4j.execute(query, {"project_id": project_id, "analysis_id": analysis_id})
+            return neo4j.execute(query, {
+                "project_id": project_id,
+                "analysis_id": analysis_id,
+                "max_symbols": MAX_SYMBOLS_PER_FILE,
+                "max_files": MAX_GRAPH_FILES,
+            })
 
     @staticmethod
     def _retrieve_chunks(project_id: int, repository_id: int, commit_sha: str) -> list[dict]:
@@ -46,7 +60,7 @@ class DocumentationContextBuilder:
                 limit=5,
             ):
                 deduplicated.setdefault(str(chunk.get("chunk_id")), chunk)
-        return list(deduplicated.values())[:16]
+        return list(deduplicated.values())[:MAX_CHUNKS]
 
     @staticmethod
     def _format_context(graph_summary: list[dict], chunks: list[dict]) -> str:
@@ -59,7 +73,7 @@ class DocumentationContextBuilder:
                 path=chunk.get("file_path"),
                 start=chunk.get("start_line"),
                 end=chunk.get("end_line"),
-                content=chunk.get("content"),
+                content=(chunk.get("content") or "")[:MAX_CHUNK_CHARS],
             )
             for chunk in chunks
         ]

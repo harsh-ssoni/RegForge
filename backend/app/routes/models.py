@@ -15,7 +15,16 @@ from app.supabase_db.session import get_db
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/models", tags=["AI Models"])
+def _require_user(request: Request, db: Session = Depends(get_db)) -> None:
+    """Model control (switch/pull/inference) is privileged: require a session."""
+    get_current_user(db, request)
+
+
+router = APIRouter(
+    prefix="/api/models",
+    tags=["AI Models"],
+    dependencies=[Depends(_require_user)],
+)
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+{
+  "API_BASE_URL": "https://YOUR-SUBDOMAIN.ngrok-free.app",
+  "WEB_APP_URL": "http://localhost:3000",
+  "ENVIRONMENT": "development"
+}

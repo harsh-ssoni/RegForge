@@ -5,6 +5,7 @@ import logging
 
 from app.core.config import settings
 from app.services.model_config_service import model_config_service
+from app.observability import metrics
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +43,14 @@ def get_ollama_base_url() -> str:
     return base
 
 
+class UserFacingError(RuntimeError):
+    """An error whose message is safe and useful to show to the user."""
+
+
+class ModelNotAvailableError(UserFacingError):
+    """The configured model is not pulled in the Ollama daemon."""
+
+
 class OllamaClient:
     """Server-side client for Ollama inference with dynamic hyperparameter and Docker support."""
 
@@ -76,11 +85,13 @@ class OllamaClient:
                         "temperature": effective_temp,
                         "top_p": effective_top_p,
                         "num_predict": effective_max_tokens,
+                        "num_ctx": settings.OLLAMA_NUM_CTX,
                     },
                 },
                 timeout=settings.OLLAMA_GENERATION_TIMEOUT_SECONDS,
             )
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            metrics.OLLAMA_REQUESTS.labels(effective_model, "error").inc()
             if "ollama" in base_url:
                 fallback_url = base_url.replace("://ollama", "://localhost")
                 logger.warning("Failed connecting to %s, falling back to %s: %s", base_url, fallback_url, exc)
@@ -95,6 +106,7 @@ class OllamaClient:
                             "temperature": effective_temp,
                             "top_p": effective_top_p,
                             "num_predict": effective_max_tokens,
+                            "num_ctx": settings.OLLAMA_NUM_CTX,
                         },
                     },
                     timeout=settings.OLLAMA_GENERATION_TIMEOUT_SECONDS,
@@ -102,7 +114,20 @@ class OllamaClient:
             else:
                 raise
         duration = time.time() - start_time
-        response.raise_for_status()
+        try:
+            response.raise_for_status()
+        except httpx.HTTPStatusError:
+            metrics.OLLAMA_REQUESTS.labels(effective_model, "error").inc()
+            if response.status_code == 404:
+                # Ollama answers 404 when the requested model isn't pulled.
+                raise ModelNotAvailableError(
+                    f"The AI model '{effective_model}' is not installed in Ollama. "
+                    f"Pull it (ollama pull {effective_model}) or select an installed "
+                    "model on the AI Models page, then retry."
+                ) from None
+            raise
+        metrics.OLLAMA_REQUESTS.labels(effective_model, "success").inc()
+        metrics.OLLAMA_LATENCY.labels(effective_model).observe(duration)
         data = response.json()
         content = data.get("response")
         if not isinstance(content, str) or not content.strip():

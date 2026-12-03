@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
 from app.auth.github_app import generate_installation_token
+from app.services.github_repository_identity import refresh_full_name
 from app.models.github_repositories import GitHubRepository
 from app.models.project import Project
 from app.models.project_analysis import ProjectAnalysis
@@ -70,7 +71,7 @@ async def analyze_project(
         repository.installation.installation_id
     )
 
-    full_name = repository.full_name
+    full_name = refresh_full_name(db, repository, installation_token)
 
     if "/" not in full_name:
         raise HTTPException(
@@ -96,14 +97,32 @@ async def analyze_project(
 
     commit_sha = commits[0]["sha"]
 
-    service = ProjectAnalysisService(db)
-
-    analysis = service.analyze_project(
-        project=project,
-        repository=repository,
-        commit_sha=commit_sha,
-        github_token=installation_token,
+    # The latest commit is already analysed: reuse it instead of creating a
+    # duplicate analysis (a double tap used to analyse the same commit twice).
+    existing = (
+        db.query(ProjectAnalysis)
+        .filter(
+            ProjectAnalysis.project_id == project.id,
+            ProjectAnalysis.commit_sha == commit_sha,
+            ProjectAnalysis.status == "completed",
+        )
+        .order_by(ProjectAnalysis.id.desc())
+        .first()
     )
+    if existing is not None:
+        if project.current_analysis_id != existing.id:
+            project.current_analysis_id = existing.id
+            db.commit()
+        analysis = existing
+    else:
+        service = ProjectAnalysisService(db)
+
+        analysis = service.analyze_project(
+            project=project,
+            repository=repository,
+            commit_sha=commit_sha,
+            github_token=installation_token,
+        )
 
     return {
         "id": analysis.id,

@@ -8,11 +8,26 @@ import 'package:mobile_app/shared/widgets/empty_state_view.dart';
 import 'package:mobile_app/shared/widgets/error_view.dart';
 import 'package:mobile_app/shared/widgets/loading_indicator.dart';
 
-class NotificationCenterScreen extends ConsumerWidget {
+class NotificationCenterScreen extends ConsumerStatefulWidget {
   const NotificationCenterScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<NotificationCenterScreen> createState() => _NotificationCenterScreenState();
+}
+
+class _NotificationCenterScreenState extends ConsumerState<NotificationCenterScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Fresh list every time the Alerts tab is opened.
+    Future.microtask(() {
+      final hasData = ref.read(notificationsProvider).notifications.isNotEmpty;
+      ref.read(notificationsProvider.notifier).load(silent: hasData);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final state = ref.watch(notificationsProvider);
     final notifier = ref.read(notificationsProvider.notifier);
 
@@ -32,7 +47,7 @@ class NotificationCenterScreen extends ConsumerWidget {
         child: RefreshIndicator(
           color: AppColors.primaryPurple,
           onRefresh: () => notifier.load(),
-          child: state.isLoading
+          child: state.isLoading && state.notifications.isEmpty
               ? const LoadingIndicator(message: 'Loading notifications...')
               : state.error != null
                   ? ErrorView(
@@ -70,7 +85,7 @@ class NotificationCenterScreen extends ConsumerWidget {
                                 : 'No notifications yet',
                             description: state.filter == 'unread'
                                 ? 'You have reviewed all repository and documentation alerts.'
-                                : 'Notifications will appear here when documentation is generated or repositories sync.',
+                                : 'You will be notified here (and on your lock screen) when RegForge finishes generating documentation.',
                           )
                         else
                           ListView.separated(
@@ -82,7 +97,7 @@ class NotificationCenterScreen extends ConsumerWidget {
                               final item = state.filteredNotifications[index];
                               return NotificationItemTile(
                                 notification: item,
-                                onMarkAsRead: () => notifier.markAsRead(item.id),
+                                onMarkAsRead: () => notifier.markAsRead(item.id).catchError((_) {}),
                               );
                             },
                           ),

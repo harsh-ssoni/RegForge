@@ -142,18 +142,24 @@ class DocumentationService:
         }
 
     def _ensure_no_active_generation(self, project_id: int, analysis_id: int) -> None:
+        """Allow one generation per project at a time.
+
+        Checking per analysis let a double tap through: the second tap
+        re-analysed the same commit (new analysis id) and queued a duplicate.
+        """
         active = (
-            self.db.query(DocumentationVersion.id)
+            self.db.query(DocumentationVersion.version_number)
             .join(ProjectDocumentation)
             .filter(
                 ProjectDocumentation.project_id == project_id,
-                DocumentationVersion.analysis_id == analysis_id,
                 DocumentationVersion.status.in_(("queued", "generating")),
             )
             .first()
         )
         if active:
-            raise ValueError("Documentation generation is already active for this analysis.")
+            raise ValueError(
+                f"Documentation v{active[0]} is already being generated for this project."
+            )
 
     def _get_or_create_documentation(
         self,
